@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "periodDays": 7,
+  "currentPeriodStart": "2025-07-14",
+  "seeds": [
+    {
+      "period": "2025-W02",
+      "seedHmacKey": "stellar-fixture-seed-2025-W02-rotate-me",
+      "rationale": "Initial seed for deterministic fixture account rotation. Replace with a secret value managed via CI secrets before production use."
+    }
+  ]
+}
