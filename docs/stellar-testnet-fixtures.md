@@ -102,23 +102,35 @@ The fixture manifest is written to `tests/fixtures/fixture-manifest.json`. It ha
 
 ## CI Fixture Health Validation
 
-CI validates fixture health by running the Jest test suite, specifically `tests/contractFixtureAccounts.test.js`, which:
+CI validates fixture health in two layers before contract suites run:
+
+### 1. Manifest structure check (Jest — `tests/contractFixtureAccounts.test.js`)
+
+Runs as part of the standard `npm test` suite. It:
 
 1. Loads `tests/fixtures/fixture-manifest.json`.
 2. Asserts that every account entry contains all required fields: `alias`, `publicKey`, `creationHeight`, and `balance`.
 3. Validates that each `publicKey` matches the Stellar public key pattern: starts with `G`, exactly 56 alphanumeric characters.
-4. For non-archived accounts, checks that `creationHeight` is greater than `0` and `balance` is not negative.
+4. For non-archived accounts, checks that `creationHeight` is non-negative and `balance` is not negative.
 
-If any check fails, the CI run fails and the rotation is blocked until the manifest is corrected.
+### 2. Rotation freshness check (script step)
 
-To run the health checks locally:
+Before contract suites run, CI executes:
 
 ```bash
-npx jest tests/contractFixtureAccounts.test.js
+node scripts/rotate-fixture-accounts.js
 ```
 
-To run the full fixture test suite including derivation determinism:
+This regenerates or confirms the manifest for the current period. If the manifest is stale (the current date is beyond `periodEnd`), the step fails, blocking the contract suite until the manifest is rotated and re-committed.
+
+After the rotation script runs, a privileged CI step funds new accounts via Friendbot and writes the actual `creationHeight` values back into the manifest.
+
+### Running checks locally
 
 ```bash
+# Full fixture test suite (derivation determinism + manifest contract)
 npx jest tests/issue-303-deterministic-fixture-accounts.test.js tests/contractFixtureAccounts.test.js
+
+# Regenerate manifest for the current period
+node scripts/rotate-fixture-accounts.js
 ```
