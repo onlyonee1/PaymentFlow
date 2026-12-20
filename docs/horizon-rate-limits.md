@@ -262,6 +262,33 @@ outgrown its Horizon allowance. In rough order of preference:
 4. Shard schools across replicas by `schoolId`, with `HORIZON_POLL_REPLICA_COUNT`
    set correctly.
 
+## Fee-bump transaction simulation (#911)
+
+The contract simulation harness (`scripts/contract-simulation.js`) supports
+submitting fee-bump envelopes via the `--fee-bump` flag. When a fee-bump is
+used, the budget report includes a `feeBumpOverhead` block that breaks out the
+instruction, read-byte, and ledger-entry costs attributable to the outer
+envelope (signature verification, funder account sequence check, outer XDR
+header).
+
+### Interpreting fee-bump simulation failures
+
+A simulation result with `success: false` and a non-null `envelopeBreach` means
+the total instruction count (inner + outer overhead) exceeded the entry point's
+configured `instructionEnvelope`.
+
+**Common causes and mitigations:**
+
+| Symptom | Likely cause | Mitigation |
+|---|---|---|
+| Inner simulation passes; fee-bump fails | Overhead pushes count over envelope | Raise `instructionEnvelope` for the entry point, or negotiate a lower outer fee |
+| Both bare and fee-bump fail | Contract logic has grown beyond budget | Refactor the entry point; split into smaller invocations |
+| Fee-bump outer fee is too high | `FEE_BUMP_BASE_FEE` env var too large | Reduce `FEE_BUMP_BASE_FEE`; outer fee does not affect instruction count |
+| Auth fails on fee-bump submission | Funder key mismatch | Check `SIMULATION_FEE_BUMP_FUNDER_KEYPAIR`; it must own the source account |
+
+The `envelopeBreach.overBy` field shows how many instructions over budget the
+submission was, making it easy to decide how much headroom to add.
+
 ## Related
 
 - `backend/src/services/horizonPollBudget.js` — implementation and rationale
@@ -269,3 +296,5 @@ outgrown its Horizon allowance. In rough order of preference:
 - `backend/src/services/stellarRateLimitedClient.js` — per-call throttling for
   non-poll Horizon traffic (Bottleneck, optionally Redis-backed)
 - `tests/loadsim/horizonPollLoadModel.js` — the load model
+- `scripts/contract-simulation.js` — contract simulation harness (fee-bump support, #911)
+- `tests/contractSimulationFeeBump.test.js` — fee-bump simulation tests (#911)
