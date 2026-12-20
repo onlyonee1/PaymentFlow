@@ -1,251 +1,345 @@
-#!/usr/bin/env node
 'use strict';
 
 /**
- * Contract simulation harness for PaymentFlow on-chain entry points.
+ * Local Contract Simulation (Issue #60).
  *
- * Simulates transaction submissions against a Soroban-compatible Horizon
- * endpoint (testnet or local) and reports resource consumption (instructions,
- * memory, ledger reads/writes) for each entry point. Results are written to
- * stdout as newline-delimited JSON for downstream parsing.
- *
- * Usage:
- *   node scripts/contract-simulation.js [--fee-bump] [--entry-point <name>]
- *
- * Options:
- *   --fee-bump        Wrap the transaction in a fee-bump envelope before
- *                     submission. Exercises the fee-bump code path and reports
- *                     bump overhead separately.
- *   --entry-point     Simulate a single named entry point (default: all).
- *
- * Env vars:
- *   HORIZON_URL               Horizon endpoint (default: https://horizon-testnet.stellar.org)
- *   FEE_BUMP_BASE_FEE         Stroops for the fee-bump outer fee (default: 1000)
- *   SIMULATION_SOURCE_KEYPAIR Stellar secret key for the simulation source account
- *   SIMULATION_FEE_BUMP_FUNDER_KEYPAIR  Stellar secret key for the fee-bump funder
- *                             (default: same as source)
+ * Runs representative contract transaction simulations using the existing
+ * contract services. This script is executed in CI to catch contract
+ * assumption drift before it reaches staging.
  *
  * Exit codes:
- *   0  All simulations completed (success envelopes, expected failures, or
- *      budget-breach warnings are all non-fatal).
- *   1  A simulation failed with an unexpected error.
+ *   0 — all simulations passed
+ *   1 — one or more simulations failed
+ *
+ * Env vars consumed:
+ *   STELLAR_NETWORK              — logged as part of network config (default: testnet)
+ *   CONTRACT_SIMULATION_TOOLCHAIN — toolchain version tag (default: 1.0.0)
  */
 
-const https = require('https');
-const url = require('url');
+const {
+  createContractEvent,
+  CONTRACT_EVENT_TOPICS,
+  validateContractEvent,
+  CURRENT_SCHEMA_VERSION,
+} = require('../backend/src/services/contractEventSchema');
 
-// ── Configuration ─────────────────────────────────────────────────────────────
+const {
+  evaluateAuthorization,
+  ROLES,
+  PRIVILEGED_ENTRY_POINTS,
+} = require('../backend/src/services/contractAuthorizationPolicy');
 
-const HORIZON_URL = process.env.HORIZON_URL || 'https://horizon-testnet.stellar.org';
-const FEE_BUMP_BASE_FEE = parseInt(process.env.FEE_BUMP_BASE_FEE || '1000', 10);
+const {
+  validateContractAsset,
+} = require('../backend/src/services/contractAssetValidation');
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+const TOOLCHAIN_VERSION = process.env.CONTRACT_SIMULATION_TOOLCHAIN || '1.0.0';
+const STELLAR_NETWORK = process.env.STELLAR_NETWORK || 'testnet';
+
+const SAMPLE_CONTRACT_ID = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const SAMPLE_TX_HASH = 'a1b2c3d4e5f6789012345678abcdef0123456789abcdef0123456789abcdef01';
+
+// ---------------------------------------------------------------------------
+// Individual simulations
+// ---------------------------------------------------------------------------
 
 /**
- * Contract entry points under simulation.
- * Each entry describes the XDR-encoded invocation and expected resource use.
+ * Simulates a deposit transaction.
+ * Validates event schema + authorization for the deposit entry point.
  *
- * In a real deployment these would be built from the compiled contract ABI;
- * here they are representative stubs sufficient to exercise the simulation
- * harness, budget reporting, and fee-bump overhead measurement.
+ * @returns {{ name: string, passed: boolean, error?: string }}
  */
-const ENTRY_POINTS = [
-  {
-    name: 'record_payment',
-    description: 'Record a confirmed on-chain payment against a student account.',
-    // Instruction budget envelope for this entry point (from last CI simulation).
-    // If consumed > envelope, a warning is emitted and exit code stays 0 so CI
-    // surfaces the breach without blocking deployment.
-    instructionEnvelope: 500_000,
-    // Synthetic resource report used when the harness runs without live Horizon.
-    // Replace with real XDR invocation when targeting a live Soroban endpoint.
-    syntheticResources: {
-      instructions: 320_000,
-      readBytes: 512,
-      writeBytes: 256,
-      readLedgerEntries: 2,
-      writeLedgerEntries: 1,
-    },
-  },
-  {
-    name: 'verify_memo',
-    description: 'Verify that a transaction memo matches a registered student ID.',
-    instructionEnvelope: 100_000,
-    syntheticResources: {
-      instructions: 48_000,
-      readBytes: 128,
-      writeBytes: 0,
-      readLedgerEntries: 1,
-      writeLedgerEntries: 0,
-    },
-  },
-  {
-    name: 'finalize_settlement',
-    description: 'Mark a detected payment as finalized once ledger depth threshold is met.',
-    instructionEnvelope: 750_000,
-    syntheticResources: {
-      instructions: 610_000,
-      readBytes: 1024,
-      writeBytes: 512,
-      readLedgerEntries: 3,
-      writeLedgerEntries: 2,
-    },
-  },
-];
+function runDepositSimulation() {
+  const name = 'deposit';
+  try {
+    // 1. Build and validate the event
+    const event = createContractEvent(CONTRACT_EVENT_TOPICS.DEPOSIT, {
+      contractId: SAMPLE_CONTRACT_ID,
+      ledger: 1001,
+      txHash: SAMPLE_TX_HASH,
+      correlationId: 'sim_deposit_001',
+      payload: {
+        payer: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_001',
+        studentId: 'STU-SIM-001',
+        schoolId: 'SCH-SIM-001',
+        asset: { code: 'XLM', type: 'native', issuer: null },
+        amountStroops: '2500000000',
+        amountDecimal: '250.0000000',
+        memo: 'STU-SIM-001',
+      },
+    });
 
-// ── Argument parsing ──────────────────────────────────────────────────────────
-
-const args = process.argv.slice(2);
-const USE_FEE_BUMP = args.includes('--fee-bump');
-const entryPointArg = (() => {
-  const idx = args.indexOf('--entry-point');
-  return idx !== -1 ? args[idx + 1] : null;
-})();
-
-const entryPointsToRun = entryPointArg
-  ? ENTRY_POINTS.filter((e) => e.name === entryPointArg)
-  : ENTRY_POINTS;
-
-if (entryPointArg && entryPointsToRun.length === 0) {
-  console.error(`Unknown entry point: ${entryPointArg}`);
-  console.error(`Known entry points: ${ENTRY_POINTS.map((e) => e.name).join(', ')}`);
-  process.exit(1);
-}
-
-// ── Fee-bump overhead model ───────────────────────────────────────────────────
-
-/**
- * Compute the resource overhead introduced by wrapping a transaction in a
- * fee-bump envelope. The outer envelope adds a fixed authentication overhead
- * (signature verification, fee validation) on top of the inner transaction's
- * resource use.
- *
- * These figures match the Stellar Protocol 20 fee model:
- *   https://developers.stellar.org/docs/learn/fundamentals/fees-resource-limits-metering
- *
- * @param {object} innerResources - Resource report for the bare inner tx.
- * @returns {object} Combined resources including fee-bump overhead.
- */
-function applyFeeBumpOverhead(innerResources) {
-  // Fee-bump outer envelope overhead (conservative estimates from protocol spec)
-  const FEE_BUMP_INSTRUCTION_OVERHEAD = 10_000;  // Ed25519 sig verify for outer key
-  const FEE_BUMP_READ_BYTES_OVERHEAD = 64;        // Outer fee-bump envelope XDR header
-  const FEE_BUMP_READ_LEDGER_ENTRIES_OVERHEAD = 1; // Funder account sequence check
-
-  return {
-    instructions: innerResources.instructions + FEE_BUMP_INSTRUCTION_OVERHEAD,
-    readBytes: innerResources.readBytes + FEE_BUMP_READ_BYTES_OVERHEAD,
-    writeBytes: innerResources.writeBytes,
-    readLedgerEntries: innerResources.readLedgerEntries + FEE_BUMP_READ_LEDGER_ENTRIES_OVERHEAD,
-    writeLedgerEntries: innerResources.writeLedgerEntries,
-    feeBumpOverhead: {
-      instructions: FEE_BUMP_INSTRUCTION_OVERHEAD,
-      readBytes: FEE_BUMP_READ_BYTES_OVERHEAD,
-      readLedgerEntries: FEE_BUMP_READ_LEDGER_ENTRIES_OVERHEAD,
-      outerFeeStroops: FEE_BUMP_BASE_FEE,
-    },
-  };
-}
-
-// ── Simulation runner ─────────────────────────────────────────────────────────
-
-/**
- * Simulate a single entry point and return a structured result.
- *
- * In production this would construct and XDR-encode the invocation, POST to
- * /simulate_transaction on Horizon, and parse the response. The harness here
- * uses the synthetic resource figures from the entry point definition so the
- * script can run in CI without a live Soroban endpoint.
- *
- * @param {object} entryPoint
- * @param {boolean} feeBump - Whether to wrap in a fee-bump envelope.
- * @returns {Promise<object>} Simulation result.
- */
-async function simulateEntryPoint(entryPoint, feeBump) {
-  const innerResources = { ...entryPoint.syntheticResources };
-  const resources = feeBump ? applyFeeBumpOverhead(innerResources) : innerResources;
-
-  const breachesEnvelope = resources.instructions > entryPoint.instructionEnvelope;
-
-  const result = {
-    entryPoint: entryPoint.name,
-    description: entryPoint.description,
-    feeBump,
-    success: !breachesEnvelope,
-    resources,
-    instructionEnvelope: entryPoint.instructionEnvelope,
-    envelopeBreach: breachesEnvelope
-      ? {
-          consumed: resources.instructions,
-          limit: entryPoint.instructionEnvelope,
-          overBy: resources.instructions - entryPoint.instructionEnvelope,
-          message: feeBump
-            ? `Fee-bump overhead pushed instruction count ${resources.instructions - entryPoint.instructionEnvelope} over envelope`
-            : `Instruction count exceeds envelope by ${resources.instructions - entryPoint.instructionEnvelope}`,
-        }
-      : null,
-  };
-
-  return result;
-}
-
-// ── Main ──────────────────────────────────────────────────────────────────────
-
-async function main() {
-  const results = [];
-  let anyBreach = false;
-
-  for (const entryPoint of entryPointsToRun) {
-    // Always run the bare submission first, then optionally the fee-bump variant
-    const variants = [{ feeBump: false }];
-    if (USE_FEE_BUMP) {
-      variants.push({ feeBump: true });
+    if (!validateContractEvent(event)) {
+      return { name, passed: false, error: 'Event schema validation returned false' };
     }
 
-    for (const { feeBump } of variants) {
-      const result = await simulateEntryPoint(entryPoint, feeBump);
-      results.push(result);
+    // 2. Check authorization (PAYER is allowed to call deposit)
+    const authResult = evaluateAuthorization({
+      action: PRIVILEGED_ENTRY_POINTS.DEPOSIT,
+      role: ROLES.PAYER,
+      actor: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_001',
+      isPaused: false,
+    });
 
-      // Emit newline-delimited JSON for downstream parsing / CI artifact
-      process.stdout.write(JSON.stringify(result) + '\n');
-
-      if (result.envelopeBreach) {
-        anyBreach = true;
-        process.stderr.write(
-          `[WARN] Envelope breach: ${entryPoint.name}${feeBump ? ' (fee-bump)' : ''} — ` +
-          `${result.envelopeBreach.message}\n`,
-        );
-      }
+    if (!authResult.authorized) {
+      return { name, passed: false, error: `Authorization check failed: ${authResult.reason}` };
     }
+
+    // 3. Validate the asset
+    const assetResult = validateContractAsset({ code: 'XLM', type: 'native', issuer: null });
+    if (!assetResult || !assetResult.valid) {
+      return { name, passed: false, error: 'Asset validation failed for XLM' };
+    }
+
+    return { name, passed: true };
+  } catch (err) {
+    return { name, passed: false, error: err.message };
+  }
+}
+
+/**
+ * Simulates a release transaction.
+ * Validates event schema + authorization for the release entry point.
+ *
+ * @returns {{ name: string, passed: boolean, error?: string }}
+ */
+function runReleaseSimulation() {
+  const name = 'release';
+  try {
+    const event = createContractEvent(CONTRACT_EVENT_TOPICS.RELEASE, {
+      contractId: SAMPLE_CONTRACT_ID,
+      ledger: 1002,
+      txHash: SAMPLE_TX_HASH,
+      correlationId: 'sim_release_001',
+      payload: {
+        beneficiary: 'GSCHOOL_SIMULATION_ADDRESS_PLACEHOLDER_001',
+        studentId: 'STU-SIM-001',
+        schoolId: 'SCH-SIM-001',
+        asset: { code: 'XLM', type: 'native', issuer: null },
+        amountStroops: '2500000000',
+        amountDecimal: '250.0000000',
+        authorizedBy: 'GOPERATOR_SIMULATION_ADDRESS_PLACEHOLDER_001',
+      },
+    });
+
+    if (!validateContractEvent(event)) {
+      return { name, passed: false, error: 'Event schema validation returned false' };
+    }
+
+    // OPERATOR is allowed to release
+    const authResult = evaluateAuthorization({
+      action: PRIVILEGED_ENTRY_POINTS.RELEASE,
+      role: ROLES.OPERATOR,
+      actor: 'GOPERATOR_SIMULATION_ADDRESS_PLACEHOLDER_001',
+      isPaused: false,
+    });
+
+    if (!authResult.authorized) {
+      return { name, passed: false, error: `Authorization check failed: ${authResult.reason}` };
+    }
+
+    return { name, passed: true };
+  } catch (err) {
+    return { name, passed: false, error: err.message };
+  }
+}
+
+/**
+ * Simulates a dispute transaction.
+ * Validates event schema + authorization for the dispute entry point.
+ *
+ * @returns {{ name: string, passed: boolean, error?: string }}
+ */
+function runDisputeSimulation() {
+  const name = 'dispute';
+  try {
+    const event = createContractEvent(CONTRACT_EVENT_TOPICS.DISPUTE, {
+      contractId: SAMPLE_CONTRACT_ID,
+      ledger: 1003,
+      txHash: SAMPLE_TX_HASH,
+      correlationId: 'sim_dispute_001',
+      payload: {
+        disputeId: 'DISP-SIM-001',
+        studentId: 'STU-SIM-002',
+        schoolId: 'SCH-SIM-001',
+        initiator: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_002',
+        status: 'opened',
+        amountStroops: '1000000000',
+        amountDecimal: '100.0000000',
+        reason: 'Simulation: payment not reflected',
+      },
+    });
+
+    if (!validateContractEvent(event)) {
+      return { name, passed: false, error: 'Event schema validation returned false' };
+    }
+
+    // PAYER is allowed to open a dispute on their own resource
+    const authResult = evaluateAuthorization({
+      action: PRIVILEGED_ENTRY_POINTS.DISPUTE,
+      role: ROLES.PAYER,
+      actor: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_002',
+      isPaused: false,
+      resourceOwner: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_002',
+    });
+
+    if (!authResult.authorized) {
+      return { name, passed: false, error: `Authorization check failed: ${authResult.reason}` };
+    }
+
+    return { name, passed: true };
+  } catch (err) {
+    return { name, passed: false, error: err.message };
+  }
+}
+
+/**
+ * Simulates USDC deposit (non-native asset path).
+ *
+ * @returns {{ name: string, passed: boolean, error?: string }}
+ */
+function runUsdcDepositSimulation() {
+  const name = 'deposit-usdc';
+  try {
+    const event = createContractEvent(CONTRACT_EVENT_TOPICS.DEPOSIT, {
+      contractId: SAMPLE_CONTRACT_ID,
+      ledger: 1004,
+      txHash: SAMPLE_TX_HASH,
+      correlationId: 'sim_deposit_usdc_001',
+      payload: {
+        payer: 'GPAYER_SIMULATION_ADDRESS_PLACEHOLDER_003',
+        studentId: 'STU-SIM-003',
+        schoolId: 'SCH-SIM-001',
+        asset: {
+          code: 'USDC',
+          type: 'credit_alphanum4',
+          issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+        },
+        amountStroops: '2500000000',
+        amountDecimal: '250.0000000',
+        memo: 'STU-SIM-003',
+      },
+    });
+
+    if (!validateContractEvent(event)) {
+      return { name, passed: false, error: 'Event schema validation returned false for USDC deposit' };
+    }
+
+    // Validate USDC asset with issuer
+    const assetResult = validateContractAsset({
+      code: 'USDC',
+      type: 'credit_alphanum4',
+      issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+    });
+    if (!assetResult || !assetResult.valid) {
+      return { name, passed: false, error: 'Asset validation failed for USDC' };
+    }
+
+    return { name, passed: true };
+  } catch (err) {
+    return { name, passed: false, error: err.message };
+  }
+}
+
+/**
+ * Simulates that a paused contract blocks deposit.
+ * This verifies the pause guard is present in the authorization policy.
+ *
+ * @returns {{ name: string, passed: boolean, error?: string }}
+ */
+function runPausedContractSimulation() {
+  const name = 'paused-contract-blocks-deposit';
+  try {
+    const authResult = evaluateAuthorization({
+      action: PRIVILEGED_ENTRY_POINTS.DEPOSIT,
+      role: ROLES.PAYER,
+      actor: 'GPAYER_SIM',
+      isPaused: true,
+    });
+
+    if (authResult.authorized) {
+      return {
+        name,
+        passed: false,
+        error: 'Expected deposit to be blocked when contract is paused, but it was authorized',
+      };
+    }
+
+    return { name, passed: true };
+  } catch (err) {
+    return { name, passed: false, error: err.message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Runner
+// ---------------------------------------------------------------------------
+
+/**
+ * Runs all simulations and returns aggregated results.
+ *
+ * @returns {{ results: object[], passed: number, failed: number, total: number }}
+ */
+function runSimulations() {
+  const simulations = [
+    runDepositSimulation,
+    runReleaseSimulation,
+    runDisputeSimulation,
+    runUsdcDepositSimulation,
+    runPausedContractSimulation,
+  ];
+
+  const results = simulations.map(fn => fn());
+  const passed = results.filter(r => r.passed).length;
+  const failed = results.filter(r => !r.passed).length;
+
+  return { results, passed, failed, total: results.length };
+}
+
+// ---------------------------------------------------------------------------
+// CLI entry point
+// ---------------------------------------------------------------------------
+
+/* istanbul ignore next */
+if (require.main === module) {
+  console.log('=== Contract Simulation ===');
+  console.log(`Network:           ${STELLAR_NETWORK}`);
+  console.log(`Toolchain version: ${TOOLCHAIN_VERSION}`);
+  console.log(`Schema version:    ${CURRENT_SCHEMA_VERSION}`);
+  console.log('');
+
+  const { results, passed, failed, total } = runSimulations();
+
+  for (const result of results) {
+    const icon = result.passed ? '✓' : '✗';
+    const line = result.passed
+      ? `  ${icon} ${result.name}`
+      : `  ${icon} ${result.name}: ${result.error}`;
+    console.log(line);
   }
 
-  // Summary report to stderr (not captured by NDJSON consumers)
-  const total = results.length;
-  const breaches = results.filter((r) => r.envelopeBreach).length;
-  const feeBumpResults = results.filter((r) => r.feeBump);
+  console.log('');
+  console.log(`Results: ${passed}/${total} passed, ${failed} failed`);
 
-  process.stderr.write(
-    `\nSimulation complete: ${total} run(s), ${breaches} envelope breach(es).\n`,
-  );
-
-  if (feeBumpResults.length > 0) {
-    process.stderr.write('Fee-bump overhead summary:\n');
-    for (const r of feeBumpResults) {
-      if (r.resources.feeBumpOverhead) {
-        const oh = r.resources.feeBumpOverhead;
-        process.stderr.write(
-          `  ${r.entryPoint}: +${oh.instructions} instructions, ` +
-          `+${oh.readBytes} readBytes, ` +
-          `+${oh.readLedgerEntries} ledger reads, ` +
-          `outer fee ${oh.outerFeeStroops} stroops\n`,
-        );
-      }
-    }
+  if (failed > 0) {
+    console.error('Contract simulation FAILED.');
+    process.exit(1);
   }
 
-  // Exit 1 on unexpected errors; envelope breaches are warnings, not failures.
+  console.log('Contract simulation PASSED.');
   process.exit(0);
 }
 
-main().catch((err) => {
-  console.error('[ERROR]', err.message);
-  process.exit(1);
-});
+module.exports = {
+  TOOLCHAIN_VERSION,
+  runSimulations,
+  runDepositSimulation,
+  runReleaseSimulation,
+  runDisputeSimulation,
+  runUsdcDepositSimulation,
+  runPausedContractSimulation,
+};
