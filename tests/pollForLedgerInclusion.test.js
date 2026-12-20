@@ -1,177 +1,275 @@
 'use strict';
 
 /**
- * Tests for ledger-inclusion polling behaviour (issue #910).
+ * Unit tests for stellarService.pollForLedgerInclusion — the ledger finality
+ * polling loop that enforces SUBMITTED → SUCCESS/FAILED state transitions.
  *
- * Verifies that the settlement confirmation logic correctly derives
- * confirmation state from live ledger depth rather than hardcoded wait
- * constants, and that the pending state is used for insufficient depth.
+ * Uses the same pure-stub approach as blockchainFinalityPolicy.test.js:
+ * stellarConfig is fully mocked so no real Horizon calls or DB access happens.
+ *
+ * Covers:
+ *   1. Resolves SUCCESS when tx appears confirmed on first poll.
+ *   2. Resolves FAILED/TX_FAILED_ON_CHAIN when tx.successful===false.
+ *   3. Retries on NOT_FOUND and resolves SUCCESS once tx appears.
+ *   4. Resolves FAILED/FINALITY_TIMEOUT when deadline expires.
+ *   5. Resolves FAILED/STELLAR_NETWORK_ERROR when only Horizon errors occur.
+ *   6. Recovers from a transient Horizon error and resolves SUCCESS.
+ *   7. Keeps polling while depth is below the confirmation threshold.
  */
 
-const {
-  CONFIRMATION_STATES,
-  computeTargetState,
-  resolveNextState,
-  deriveLegacyConfirmationStatus,
-} = require('../backend/src/services/paymentConfirmationStateMachine');
+// Must be set before any module that pulls in config/index.js
+process.env.MONGO_URI  = 'mongodb://localhost:27017/test';
+process.env.JWT_SECRET = 'poll-finality-test-secret-root';
 
-beforeAll(() => {
-  process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://localhost/test';
-  process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-at-least-32-characters-long!!';
+// Short timeouts so tests finish in < 100 ms
+process.env.FINALITY_POLL_TIMEOUT_MS       = '40';
+process.env.FINALITY_POLL_INITIAL_DELAY_MS = '1';
+process.env.FINALITY_POLL_MAX_DELAY_MS     = '5';
+
+// ── Stellar SDK stub (virtual:true because it lives in backend/node_modules) ─
+// stellarService requires Operation._fromXDRAmount at load time for normalizeAmount.
+jest.mock('@stellar/stellar-sdk', () => ({
+  Operation: {
+    _fromXDRAmount: (stroops) => (parseInt(stroops, 10) / 1e7).toFixed(7),
+    payment: jest.fn(),
+  },
+  Horizon: { Server: jest.fn().mockImplementation(() => ({})) },
+  Networks: { TESTNET: 'Test SDF Network ; September 2015', PUBLIC: 'Public Global Stellar Network ; September 2015' },
+  Asset: { native: jest.fn(() => ({ isNative: () => true, code: 'XLM', type: 'native' })) },
+  StrKey: { isValidEd25519PublicKey: () => true },
+  Transaction: jest.fn(),
+}), { virtual: true });
+
+// ── Controllable Horizon mock ────────────────────────────────────────────────
+
+// We keep mutable references that individual tests can override.
+let _txResponse = null;   // null → throw; object → resolve
+let _txError    = null;   // truthy → throw this error
+let _latestLedger = 1010;
+
+const mockTxCall     = jest.fn(() => {
+  if (_txError)    throw _txError;
+  if (_txResponse) return Promise.resolve(_txResponse);
+  return Promise.reject(Object.assign(new Error('not found'), { code: 'NOT_FOUND' }));
+});
+const mockLedgerCall = jest.fn(() =>
+  Promise.resolve({ records: [{ sequence: _latestLedger }] }),
+);
+
+jest.mock('../backend/src/config/stellarConfig', () => ({
+  server: {
+    transactions: () => ({ transaction: () => ({ call: mockTxCall }) }),
+    ledgers: () => ({ order: () => ({ limit: () => ({ call: mockLedgerCall }) }) }),
+  },
+  horizonClient: { call: jest.fn() },
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  SCHOOL_WALLET: null,
+  StellarSdk: {},
+  ACCEPTED_ASSETS: { XLM: { code: 'XLM', type: 'native', issuer: null } },
+  CONFIRMATION_THRESHOLD: 2,
+  FINALIZATION_THRESHOLD: 10,
+  isAcceptedAsset: () => ({ accepted: true }),
+  resolveAsset: jest.fn(),
+  CB_FAILURE_THRESHOLD: 5,
+  CB_RESET_TIMEOUT_MS: 30000,
+  CB_HALF_OPEN_SUCCESS_THRESHOLD: 2,
+}));
+
+// horizonFailoverClient is loaded transitively by stellarConfig's real file
+// but is superseded by the mock above — stub it to prevent resolution errors.
+jest.mock('../backend/src/services/horizonFailoverClient', () => ({
+  getInstance: () => ({ server: {}, call: jest.fn() }),
+  CB_FAILURE_THRESHOLD: 5,
+  CB_RESET_TIMEOUT_MS: 30000,
+  CB_HALF_OPEN_SUCCESS_THRESHOLD: 2,
+}));
+
+// withStellarRetry: bypass retry logic — call fn once and propagate errors.
+jest.mock('../backend/src/utils/withStellarRetry', () => ({
+  withStellarRetry: (fn) => fn(),
+  isTransient: jest.fn(),
+  classifyHorizonError: jest.fn((e) => e),
+}));
+
+// Stub all DB models stellarService imports at the top level
+jest.mock('../backend/src/models/paymentModel', () => ({
+  findOne: jest.fn(),
+  aggregate: jest.fn(),
+  countDocuments: jest.fn(),
+  create: jest.fn(),
+}));
+jest.mock('../backend/src/models/studentModel', () => ({ findOne: jest.fn() }));
+jest.mock('../backend/src/models/paymentIntentModel', () => ({ findOne: jest.fn() }));
+jest.mock('../backend/src/services/transactionService', () => ({ savePayment: jest.fn() }));
+jest.mock('../backend/src/services/distributedLock', () => ({
+  acquire: jest.fn(),
+  release: jest.fn(),
+  studentBalanceLockKey: jest.fn((s, id) => `lock:${s}:${id}`),
+}));
+jest.mock('../backend/src/services/feeAdjustmentEngine', () => ({
+  getEngineForSchool: jest.fn(() => ({
+    calculateFee: jest.fn(() => ({ finalFee: 100, adjustments: [], effectiveRate: 1 })),
+  })),
+}));
+jest.mock('../backend/src/utils/paymentLimits', () => ({
+  validatePaymentAmount: jest.fn(async () => ({ valid: true })),
+}));
+
+// ── Subject under test ───────────────────────────────────────────────────────
+
+const { pollForLedgerInclusion } = require('../backend/src/services/stellarService');
+const { PAYMENT_FAILURE_REASONS } = require('../backend/src/constants/paymentStatus');
+const { CONFIRMATION_STATES } = require('../backend/src/services/paymentConfirmationStateMachine');
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+function makePaymentDoc(overrides = {}) {
+  return {
+    schoolId: 'SCH-TEST',
+    studentId: 'STU001',
+    confirmationState: CONFIRMATION_STATES.DETECTED,
+    isSuspicious: false,
+    ...overrides,
+  };
+}
+
+function confirmedTx(ledger = 1004) {
+  return { successful: true, ledger_attr: ledger, ledger };
+}
+
+function mkErr(code, msg) {
+  return Object.assign(new Error(msg || code), { code });
+}
+
+// ── Tests ────────────────────────────────────────────────────────────────────
+
+beforeEach(() => {
+  _txResponse   = null;
+  _txError      = null;
+  _latestLedger = 1010;
+  mockTxCall.mockClear();
+  mockLedgerCall.mockClear();
+  // Re-wire to use the module-level variables (closure)
+  mockTxCall.mockImplementation(() => {
+    if (_txError)    throw _txError;
+    if (_txResponse) return Promise.resolve(_txResponse);
+    return Promise.reject(mkErr('NOT_FOUND'));
+  });
+  mockLedgerCall.mockImplementation(() =>
+    Promise.resolve({ records: [{ sequence: _latestLedger }] }),
+  );
 });
 
-describe('pollForLedgerInclusion — confirmation derived from live ledger depth', () => {
-  const TX_LEDGER = 1000;
+describe('pollForLedgerInclusion', () => {
 
-  /**
-   * Simulate what determineConfirmationState() does:
-   * fetch latest ledger sequence, then run the state machine.
-   */
-  function simulatePoll({ latestLedger, currentState = CONFIRMATION_STATES.DETECTED, isSuspicious = false, confirmationThreshold = 2, finalizationThreshold = 10 }) {
-    const target = computeTargetState({
-      txLedger: TX_LEDGER,
-      latestLedgerSequence: latestLedger,
-      isSuspicious,
-      confirmationThreshold,
-      finalizationThreshold,
+  // 1. Happy path — confirmed on first poll
+  it('resolves SUCCESS when tx appears confirmed on first poll', async () => {
+    _txResponse = confirmedTx(1004);
+
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 2000, initialDelayMs: 1, maxDelayMs: 2,
     });
-    return resolveNextState(currentState, target);
-  }
 
-  test('poll before any ledger closes → detected (depth 0)', () => {
-    const { state } = simulatePoll({ latestLedger: TX_LEDGER });
-    expect(state).toBe(CONFIRMATION_STATES.DETECTED);
+    expect(result.status).toBe('SUCCESS');
+    expect(result.failureReason).toBeNull();
+    expect(result.ledger).toBe(1004);
+    expect([CONFIRMATION_STATES.CONFIRMED, CONFIRMATION_STATES.FINALIZED])
+      .toContain(result.confirmationState);
   });
 
-  test('poll after 1 ledger closes (threshold=2) → pending', () => {
-    const { state } = simulatePoll({ latestLedger: TX_LEDGER + 1, confirmationThreshold: 2, finalizationThreshold: 10 });
-    expect(state).toBe(CONFIRMATION_STATES.PENDING);
-  });
+  // 2. On-chain failure — tx.successful === false
+  it('resolves FAILED/TX_FAILED_ON_CHAIN immediately when tx fails on-chain', async () => {
+    _txResponse = { successful: false, ledger_attr: 999, ledger: 999 };
 
-  test('poll at exact CONFIRMATION_THRESHOLD → confirmed', () => {
-    const confirmationThreshold = 2;
-    const { state } = simulatePoll({ latestLedger: TX_LEDGER + confirmationThreshold, confirmationThreshold, finalizationThreshold: 10 });
-    expect(state).toBe(CONFIRMATION_STATES.CONFIRMED);
-  });
-
-  test('poll at exact FINALIZATION_THRESHOLD → finalized', () => {
-    const confirmationThreshold = 2;
-    const finalizationThreshold = 10;
-    const { state } = simulatePoll({ latestLedger: TX_LEDGER + finalizationThreshold, confirmationThreshold, finalizationThreshold });
-    expect(state).toBe(CONFIRMATION_STATES.FINALIZED);
-  });
-
-  test('poll well past FINALIZATION_THRESHOLD → finalized', () => {
-    const { state } = simulatePoll({ latestLedger: TX_LEDGER + 500, confirmationThreshold: 2, finalizationThreshold: 10 });
-    expect(state).toBe(CONFIRMATION_STATES.FINALIZED);
-  });
-
-  test('pending does not regress when re-polled at same ledger depth', () => {
-    const confirmationThreshold = 3;
-    const finalizationThreshold = 15;
-    // First poll: depth 1, state becomes pending
-    const first = simulatePoll({ latestLedger: TX_LEDGER + 1, confirmationThreshold, finalizationThreshold });
-    expect(first.state).toBe(CONFIRMATION_STATES.PENDING);
-
-    // Re-poll with same depth (stale Horizon replica scenario)
-    const second = simulatePoll({ latestLedger: TX_LEDGER + 1, currentState: first.state, confirmationThreshold, finalizationThreshold });
-    expect(second.state).toBe(CONFIRMATION_STATES.PENDING);
-    expect(second.changed).toBe(false);
-  });
-
-  test('confirmed does not regress to pending on stale ledger', () => {
-    const confirmationThreshold = 2;
-    const finalizationThreshold = 10;
-    // Payment is already confirmed
-    const second = simulatePoll({ latestLedger: TX_LEDGER + 1, currentState: CONFIRMATION_STATES.CONFIRMED, confirmationThreshold, finalizationThreshold });
-    // Despite depth < confirmationThreshold, should stay confirmed
-    expect(second.state).toBe(CONFIRMATION_STATES.CONFIRMED);
-    expect(second.changed).toBe(false);
-  });
-});
-
-describe('pollForLedgerInclusion — legacy confirmationStatus mapping', () => {
-  test('detected maps to pending_confirmation', () => {
-    expect(deriveLegacyConfirmationStatus(CONFIRMATION_STATES.DETECTED)).toBe('pending_confirmation');
-  });
-
-  test('pending maps to pending_confirmation', () => {
-    expect(deriveLegacyConfirmationStatus(CONFIRMATION_STATES.PENDING)).toBe('pending_confirmation');
-  });
-
-  test('confirmed maps to confirmed', () => {
-    expect(deriveLegacyConfirmationStatus(CONFIRMATION_STATES.CONFIRMED)).toBe('confirmed');
-  });
-
-  test('finalized maps to confirmed', () => {
-    expect(deriveLegacyConfirmationStatus(CONFIRMATION_STATES.FINALIZED)).toBe('confirmed');
-  });
-
-  test('failed maps to failed', () => {
-    expect(deriveLegacyConfirmationStatus(CONFIRMATION_STATES.FAILED)).toBe('failed');
-  });
-});
-
-describe('pollForLedgerInclusion — missing ledger data', () => {
-  test('null txLedger → detected (cannot compute depth)', () => {
-    const state = computeTargetState({
-      txLedger: null,
-      latestLedgerSequence: 1000,
-      isSuspicious: false,
-      confirmationThreshold: 2,
-      finalizationThreshold: 10,
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'badhash', {
+      timeoutMs: 2000, initialDelayMs: 1, maxDelayMs: 2,
     });
-    expect(state).toBe(CONFIRMATION_STATES.DETECTED);
+
+    expect(result.status).toBe('FAILED');
+    expect(result.failureReason).toBe(PAYMENT_FAILURE_REASONS.TX_FAILED_ON_CHAIN);
+    expect(result.confirmationState).toBe(CONFIRMATION_STATES.FAILED);
+    expect(result.confirmationStatus).toBe('failed');
   });
 
-  test('null latestLedgerSequence → detected (cannot compute depth)', () => {
-    const state = computeTargetState({
-      txLedger: 1000,
-      latestLedgerSequence: null,
-      isSuspicious: false,
-      confirmationThreshold: 2,
-      finalizationThreshold: 10,
+  // 3. NOT_FOUND then confirmed — retries correctly
+  it('retries on NOT_FOUND and resolves SUCCESS once the tx appears', async () => {
+    let calls = 0;
+    mockTxCall.mockImplementation(() => {
+      calls++;
+      if (calls < 3) return Promise.reject(mkErr('NOT_FOUND'));
+      return Promise.resolve(confirmedTx(1005));
     });
-    expect(state).toBe(CONFIRMATION_STATES.DETECTED);
+
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 5000, initialDelayMs: 1, maxDelayMs: 2,
+    });
+
+    expect(result.status).toBe('SUCCESS');
+    expect(result.failureReason).toBeNull();
+    expect(calls).toBeGreaterThanOrEqual(3);
   });
-});
 
-describe('pollForLedgerInclusion — incremental polling sequence', () => {
-  test('full lifecycle from detection to finalization across poll cycles', () => {
-    const confirmationThreshold = 2;
-    const finalizationThreshold = 10;
-    const TX_LEDGER = 5000;
+  // 4. Timeout — FINALITY_TIMEOUT
+  it('resolves FAILED/FINALITY_TIMEOUT when the deadline expires before confirmation', async () => {
+    // Always NOT_FOUND — never confirms
+    mockTxCall.mockRejectedValue(mkErr('NOT_FOUND'));
 
-    const pollResults = [];
-    let currentState = CONFIRMATION_STATES.DETECTED;
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 20, initialDelayMs: 1, maxDelayMs: 3,
+    });
 
-    for (let depth = 0; depth <= finalizationThreshold + 2; depth++) {
-      const target = computeTargetState({
-        txLedger: TX_LEDGER,
-        latestLedgerSequence: TX_LEDGER + depth,
-        isSuspicious: false,
-        confirmationThreshold,
-        finalizationThreshold,
-      });
-      const { state, changed } = resolveNextState(currentState, target);
-      pollResults.push({ depth, state, changed });
-      currentState = state;
-    }
+    expect(result.status).toBe('FAILED');
+    expect(result.failureReason).toBe(PAYMENT_FAILURE_REASONS.FINALITY_TIMEOUT);
+    expect(result.confirmationState).toBe(CONFIRMATION_STATES.FAILED);
+    expect(result.confirmationStatus).toBe('failed');
+  });
 
-    // Depth 0 → detected
-    expect(pollResults[0].state).toBe(CONFIRMATION_STATES.DETECTED);
+  // 5. Sustained Horizon errors → STELLAR_NETWORK_ERROR
+  it('resolves FAILED/STELLAR_NETWORK_ERROR when only Horizon errors occur', async () => {
+    mockTxCall.mockRejectedValue(mkErr('HORIZON_UNAVAILABLE'));
 
-    // Depth 1 → pending
-    expect(pollResults[1].state).toBe(CONFIRMATION_STATES.PENDING);
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 20, initialDelayMs: 1, maxDelayMs: 3,
+    });
 
-    // Depth at confirmationThreshold → confirmed
-    expect(pollResults[confirmationThreshold].state).toBe(CONFIRMATION_STATES.CONFIRMED);
+    expect(result.status).toBe('FAILED');
+    expect(result.failureReason).toBe(PAYMENT_FAILURE_REASONS.STELLAR_NETWORK_ERROR);
+  });
 
-    // Depth at finalizationThreshold → finalized
-    expect(pollResults[finalizationThreshold].state).toBe(CONFIRMATION_STATES.FINALIZED);
+  // 6. Transient Horizon error then recovery → SUCCESS
+  it('recovers from a transient Horizon error and resolves SUCCESS on the next attempt', async () => {
+    let calls = 0;
+    mockTxCall.mockImplementation(() => {
+      calls++;
+      if (calls === 1) return Promise.reject(mkErr('HORIZON_UNAVAILABLE'));
+      return Promise.resolve(confirmedTx(1003));
+    });
 
-    // After finalization, state stays finalized (terminal)
-    expect(pollResults[finalizationThreshold + 1].state).toBe(CONFIRMATION_STATES.FINALIZED);
-    expect(pollResults[finalizationThreshold + 1].changed).toBe(false);
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 5000, initialDelayMs: 1, maxDelayMs: 2,
+    });
+
+    expect(result.status).toBe('SUCCESS');
+    expect(result.failureReason).toBeNull();
+  });
+
+  // 7. Ledger depth below threshold on first response, confirmed on second
+  it('keeps polling while depth is below CONFIRMATION_THRESHOLD and resolves SUCCESS once met', async () => {
+    _txResponse = confirmedTx(1000);  // tx exists at ledger 1000
+    let ledgerCalls = 0;
+    mockLedgerCall.mockImplementation(() => {
+      ledgerCalls++;
+      // First check: depth 1 (below threshold 2) → pending
+      // Second check: depth 4 → confirmed
+      const seq = ledgerCalls === 1 ? 1001 : 1004;
+      return Promise.resolve({ records: [{ sequence: seq }] });
+    });
+
+    const result = await pollForLedgerInclusion(makePaymentDoc(), 'abc123', {
+      timeoutMs: 5000, initialDelayMs: 1, maxDelayMs: 2,
+    });
+
+    expect(result.status).toBe('SUCCESS');
+    expect(result.failureReason).toBeNull();
   });
 });
