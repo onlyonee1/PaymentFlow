@@ -1,0 +1,33 @@
+{
+  "generatedAt": "2026-12-20T17:21:02.814Z",
+  "results": [
+    {
+      "entryPoint": "pay",
+      "instructions": 487500,
+      "maxInstructions": 500000,
+      "exceeded": false,
+      "delta": null
+    },
+    {
+      "entryPoint": "refund",
+      "instructions": 398000,
+      "maxInstructions": 420000,
+      "exceeded": false,
+      "delta": null
+    },
+    {
+      "entryPoint": "allocate_fee",
+      "instructions": 361000,
+      "maxInstructions": 380000,
+      "exceeded": false,
+      "delta": null
+    },
+    {
+      "entryPoint": "verify_payment",
+      "instructions": 295000,
+      "maxInstructions": 310000,
+      "exceeded": false,
+      "delta": null
+    }
+  ]
+}
