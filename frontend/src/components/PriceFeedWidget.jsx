@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { getConversionRates } from '../services/api';
+import { WidgetErrorBoundary } from './ErrorBoundary';
 
 const REFRESH_MS    = 60_000; // 60 s auto-refresh
 const STALE_MS      = 2 * 60_000; // amber warning after 2 min without data
@@ -284,3 +285,32 @@ export function PriceFeedCard() {
 }
 
 export default PriceFeedCard;
+
+// ─── Boundary-wrapped variants ───────────────────────────────────────────────
+// These are the preferred imports for page-level usage. Each widget is wrapped
+// in its own WidgetErrorBoundary so a fetch failure in one does not crash
+// sibling widgets or the surrounding route segment.
+
+export function PriceFeedCardWidget({ routeSegment = "dashboard" }) {
+  return (
+    <WidgetErrorBoundary
+      label="Conversion Widget"
+      widgetId="conversion-widget"
+      routeSegment={routeSegment}
+    >
+      <PriceFeedCard />
+    </WidgetErrorBoundary>
+  );
+}
+
+export function PriceTickerWidget({ routeSegment = "nav" }) {
+  return (
+    <WidgetErrorBoundary
+      label="Price Ticker"
+      widgetId="price-ticker"
+      routeSegment={routeSegment}
+    >
+      <PriceTicker />
+    </WidgetErrorBoundary>
+  );
+}

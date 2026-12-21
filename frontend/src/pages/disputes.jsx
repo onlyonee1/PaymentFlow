@@ -15,6 +15,7 @@ import DisputeStatusTracker from "../components/DisputeStatusTracker";
 import { useTranslation } from "react-i18next";
 import TimestampDisplay, { DISPLAY_MODE } from "../components/TimestampDisplay";
 import { useAdminAuthContext } from "../hooks/AdminAuthContext";
+import { WidgetErrorBoundary } from "../components/ErrorBoundary";
 
 const STATUS_META = {
   open:         { cls: "badge-success", labelKey: "status.dispute.open" },
@@ -339,6 +340,11 @@ function DisputesContent() {
         )}
 
         {/* List */}
+        <WidgetErrorBoundary
+          label="Dispute Queue"
+          widgetId="dispute-queue"
+          routeSegment="disputes"
+        >
         {loading ? (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             {Array.from({ length: 4 }).map((_, i) => (
@@ -405,6 +411,7 @@ function DisputesContent() {
             )}
           </div>
         )}
+        </WidgetErrorBoundary>
       </div>
     </>
   );
