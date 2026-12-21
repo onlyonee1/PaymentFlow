@@ -12,8 +12,10 @@ const auditLogSchema = new mongoose.Schema(
     action:       { type: String, required: true, index: true },
     performedBy:  { type: String, required: true },
     targetId:     { type: String, required: true, index: true },
-    targetType:   { type: String, enum: ['student', 'payment', 'fee', 'school'], required: true, index: true },
+    targetType:   { type: String, required: true, index: true },
     details:      { type: mongoose.Schema.Types.Mixed, default: {} },
+    before:       { type: mongoose.Schema.Types.Mixed, default: null },
+    after:        { type: mongoose.Schema.Types.Mixed, default: null },
     result:       { type: String, enum: ['success', 'failure'], default: 'success' },
     errorMessage: { type: String, default: null },
     ipAddress:    { type: String, default: null },
@@ -33,6 +35,7 @@ const auditLogSchema = new mongoose.Schema(
 );
 
 // Compound indexes for common queries
+auditLogSchema.index({ schoolId: 1, createdAt: -1, _id: -1 });
 auditLogSchema.index({ schoolId: 1, action: 1, createdAt: -1 });
 auditLogSchema.index({ schoolId: 1, targetType: 1, createdAt: -1 });
 auditLogSchema.index({ schoolId: 1, performedBy: 1, createdAt: -1 });

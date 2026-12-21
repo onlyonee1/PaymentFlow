@@ -38,9 +38,9 @@
  *   const {
  *     summary, summaryLoading, summaryError,
  *     students, studentsLoading, studentsError,
- *     pages, total,
+ *     pagination,
  *     load, loadSummary, loadStudents,
- *   } = useDashboardLoader({ page, search, statusFilter, classFilter });
+ *   } = useDashboardLoader({ cursor, search, statusFilter, classFilter });
  *
  *   // Trigger a full refresh (e.g. after a sync completes):
  *   load();
@@ -53,9 +53,56 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import { getPaymentSummary, getStudents } from '../services/api';
+import { getPaymentSummary, getStudents, getSyncStatus } from '../services/api';
 
 const PAGE_SIZE = 20;
+const DASHBOARD_CACHE_TTL_MS = 15000;
+const dashboardRequests = new Map();
+
+function cachedDashboardRequest(key, request) {
+  const cached = dashboardRequests.get(key);
+  if (cached && (!cached.expiresAt || cached.expiresAt > Date.now())) {
+    return cached.promise;
+  }
+
+  const entry = { expiresAt: 0, promise: null };
+  entry.promise = request()
+    .then((result) => {
+      entry.expiresAt = Date.now() + DASHBOARD_CACHE_TTL_MS;
+      return result;
+    })
+    .catch((error) => {
+      if (dashboardRequests.get(key) === entry) dashboardRequests.delete(key);
+      throw error;
+    });
+  dashboardRequests.set(key, entry);
+  return entry.promise;
+}
+
+export function loadDashboardSummary(options) {
+  return cachedDashboardRequest('summary', () => getPaymentSummary(options));
+}
+
+export function loadDashboardStudents(cursor, pageSize, filters, options) {
+  const key = `students:${JSON.stringify([cursor, pageSize, filters])}`;
+  return cachedDashboardRequest(key, () => getStudents(cursor, pageSize, filters, options));
+}
+
+export function loadDashboardSyncStatus(options) {
+  return cachedDashboardRequest('sync-status', () => getSyncStatus(options));
+}
+
+export function prefetchDashboardData() {
+  return Promise.allSettled([
+    loadDashboardSummary(),
+    loadDashboardStudents(null, PAGE_SIZE, { search: '', status: 'all', className: '' }),
+    loadDashboardSyncStatus(),
+  ]);
+}
+
+export function invalidateDashboardData() {
+  dashboardRequests.clear();
+}
 
 /**
  * @typedef {Object} DashboardLoaderResult
@@ -65,8 +112,7 @@ const PAGE_SIZE = 20;
  * @property {Array}        students
  * @property {boolean}      studentsLoading
  * @property {string|null}  studentsError
- * @property {number}       pages
- * @property {number}       total
+ * @property {object}       pagination
  * @property {Function}     load          — full parallel refresh
  * @property {Function}     loadSummary   — summary-only refresh
  * @property {Function}     loadStudents  — students-only refresh
@@ -74,7 +120,7 @@ const PAGE_SIZE = 20;
 
 /**
  * @param {object} params
- * @param {number} params.page
+ * @param {string} [params.cursor]
  * @param {string} params.search
  * @param {string} params.statusFilter
  * @param {string} params.classFilter
@@ -83,7 +129,7 @@ const PAGE_SIZE = 20;
  * @returns {DashboardLoaderResult}
  */
 export function useDashboardLoader({
-  page,
+  cursor = null,
   search,
   statusFilter,
   classFilter,
@@ -99,8 +145,7 @@ export function useDashboardLoader({
   const [students, setStudents]               = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [studentsError, setStudentsError]     = useState(null);
-  const [pages, setPages]                     = useState(1);
-  const [total, setTotal]                     = useState(0);
+  const [pagination, setPagination]           = useState({});
 
   // Abort controller for the in-flight students request — superseded calls
   // are cancelled before a new one starts.
@@ -111,7 +156,7 @@ export function useDashboardLoader({
   const loadSummary = useCallback(() => {
     setSummaryLoading(true);
     setSummaryError(null);
-    return getPaymentSummary()
+    return loadDashboardSummary()
       .then(({ data }) => {
         setSummary(data);
         return data;
@@ -133,16 +178,15 @@ export function useDashboardLoader({
 
     setStudentsLoading(true);
     setStudentsError(null);
-    return getStudents(
-      page,
+    return loadDashboardStudents(
+      cursor,
       PAGE_SIZE,
       { search, status: statusFilter, className: classFilter },
       { signal: controller.signal }
     )
       .then(({ data }) => {
         setStudents(data.students ?? []);
-        setPages(data.pages ?? 1);
-        setTotal(data.total ?? 0);
+        setPagination(data.pagination ?? {});
         return data;
       })
       .catch((err) => {
@@ -159,7 +203,7 @@ export function useDashboardLoader({
           setStudentsLoading(false);
         }
       });
-  }, [page, search, statusFilter, classFilter, studentsErrorMsg]);
+  }, [cursor, search, statusFilter, classFilter, studentsErrorMsg]);
 
   // ── Full parallel loader ──────────────────────────────────────────────────
 
@@ -189,8 +233,7 @@ export function useDashboardLoader({
     students,
     studentsLoading,
     studentsError,
-    pages,
-    total,
+    pagination,
     // Actions
     load,
     loadSummary,

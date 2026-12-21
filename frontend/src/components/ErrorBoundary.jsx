@@ -25,6 +25,7 @@
 import { Component } from "react";
 import Link from "next/link";
 import { withTranslation } from "react-i18next";
+import { reportRenderError } from "../services/errorTracker";
 
 /**
  * Generate a short, URL-safe correlation ID.
@@ -50,6 +51,15 @@ function generateCorrelationId() {
     .toUpperCase();
 }
 
+/**
+ * ErrorBoundary — full-page boundary wrapping the entire app.
+ *
+ * Catches unhandled render errors that bubble past widget-level boundaries.
+ * Distinguishes fatal errors (missing auth context) which redirect to /login,
+ * from recoverable errors which show a retry/reload fallback UI.
+ *
+ * Usage: wrap the top-level <Component> in _app.jsx.
+ */
 class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -70,23 +80,13 @@ class ErrorBoundary extends Component {
 
   componentDidCatch(error, info) {
     const { correlationId } = this.state;
-    const { onError } = this.props;
+    const { onError, sectionName = "Application" } = this.props;
+    const componentStack = info?.componentStack || "";
 
-    // Log to console (dev / server-side tooling picks this up).
-    // Correlation ID is included so it can be matched with the UI reference.
-    // Stack and message are intentionally NOT forwarded to any external service
-    // here to avoid accidental PII/detail leakage; consumers should filter
-    // appropriately in their onError callback.
-    console.error("[ErrorBoundary] Unhandled render error", {
-      correlationId,
-      // Omit error.message and componentStack from the structured log to
-      // avoid leaking sensitive implementation details.
-      name: error?.name,
-    });
+    reportRenderError(error, componentStack, { correlationId, section: sectionName });
 
     if (typeof onError === "function") {
-      // Surface the correlation ID to callers; omit raw message/stack.
-      onError({ correlationId, name: error?.name });
+      onError({ error, componentStack, correlationId, section: sectionName });
     }
   }
 
@@ -96,7 +96,7 @@ class ErrorBoundary extends Component {
   }
 
   render() {
-    const { t, children } = this.props;
+    const { t, children, sectionName = "Application" } = this.props;
     const { hasError, correlationId } = this.state;
 
     if (hasError) {
@@ -119,7 +119,7 @@ class ErrorBoundary extends Component {
           <div style={{ fontSize: "3rem" }} aria-hidden="true">⚠️</div>
 
           <h2 style={{ margin: 0, fontSize: "1.5rem", fontWeight: 700 }}>
-            {t("errorBoundary.title")}
+            {t("errorBoundary.sectionTitle", { section: sectionName })}
           </h2>
 
           <p
@@ -232,3 +232,86 @@ class ErrorBoundary extends Component {
 }
 
 export default withTranslation()(ErrorBoundary);
+
+/**
+ * WidgetErrorBoundary — lightweight boundary for individual dashboard widgets
+ * and page sections.
+ *
+ * A thrown error in a child component shows a compact fallback with a retry
+ * button that re-mounts the failed subtree, without crashing the rest of the
+ * page.
+ *
+ * Usage:
+ *   <WidgetErrorBoundary label="Payment Summary">
+ *     <PaymentSummaryWidget />
+ *   </WidgetErrorBoundary>
+ */
+export class WidgetErrorBoundary extends Component {
+  state = { hasError: false, error: null, retryKey: 0 };
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, info) {
+    console.error(
+      `[WidgetErrorBoundary] Error in "${this.props.label || "widget"}":`,
+      error,
+      info.componentStack
+    );
+  }
+
+  retry() {
+    this.setState((prev) => ({
+      hasError: false,
+      error: null,
+      retryKey: prev.retryKey + 1,
+    }));
+  }
+
+  render() {
+    if (this.state.hasError) {
+      const label = this.props.label || "this section";
+      return (
+        <div
+          role="alert"
+          style={{
+            padding: "1.25rem",
+            borderRadius: 8,
+            border: "1px solid var(--border, #e7e9f3)",
+            background: "var(--card-bg, #fff)",
+            textAlign: "center",
+            color: "var(--text-muted, #64748b)",
+            fontSize: "0.875rem",
+          }}
+        >
+          <div style={{ marginBottom: "0.5rem" }}>⚠️</div>
+          <p style={{ margin: "0 0 0.75rem" }}>
+            Something went wrong loading {label}. Try refreshing this section.
+          </p>
+          <button
+            onClick={() => this.retry()}
+            style={{
+              padding: "0.375rem 1rem",
+              borderRadius: "6px",
+              border: "none",
+              background: "var(--grad-brand, #059669)",
+              color: "#fff",
+              fontWeight: 600,
+              fontSize: "0.8125rem",
+              cursor: "pointer",
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      );
+    }
+    // retryKey forces a full re-mount of children when retrying
+    return (
+      <div key={this.state.retryKey}>
+        {this.props.children}
+      </div>
+    );
+  }
+}
