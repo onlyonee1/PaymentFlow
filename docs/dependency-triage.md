@@ -3,9 +3,15 @@
 ## Overview
 
 CI runs `node scripts/check-dependency-audit.js` for all three packages (root, backend,
-frontend). It runs `npm audit --json` and fails the build on any **high** or **critical**
-advisory that has no current, non-expired entry in [`security-exceptions.json`](../security-exceptions.json).
-Dependabot opens weekly PRs for outdated dependencies.
+frontend) as the **“Dependency audit gate (severity thresholds)”** required check, fanned
+into the *“Dependency audit gate”* and *“CI gate”* required-check names. It runs
+`npm audit --json` and fails the merge on any advisory whose severity ranks at or above
+`DEPENDENCY_AUDIT_FAIL_SEVERITY` (default `high`; ladder `low < moderate < high < critical`)
+unless a current, documented override exists in
+[`security-exceptions.json`](../security-exceptions.json). The scheduled compliance report
+(`scripts/dependency-compliance-report.js`) additionally lists every vulnerable dependency
+with its **owning team** and the active override's expiry. Dependabot opens weekly PRs for
+outdated dependencies.
 
 ## When CI Fails with a Vulnerability
 
@@ -27,17 +33,24 @@ Dependabot opens weekly PRs for outdated dependencies.
        "path": "backend",
        "severity": "high",
        "reason": "Why this is safe to defer, in context.",
+       "owner": "Owning team or named engineer accountable for the follow-up",
        "issue": "https://github.com/<org>/<repo>/issues/<n>",
        "added": "2026-07-20",
-       "expires": "2026-10-20"
+       "expires": "2026-10-18"
      }
      ```
      `path` must match the package the CI audit step runs against (`.`, `backend`, or
      `frontend`). `id` is the advisory's GHSA slug (the last path segment of its
-     `github.com/advisories/...` URL). `scripts/check-dependency-audit.js` treats an
-     exception whose `expires` date has passed as if it didn't exist, so the build
-     fails again until the entry is renewed (with a fresh look at whether a fix has
-     since landed) or the vulnerability is fixed.
+     `github.com/advisories/...` URL). Overrides mirror the security-exceptions
+     lifecycle documented in `docs/dependency-update-policy.md`:
+     - `reason`, `owner`, `issue`, `added`, and `expires` are all required —
+       `scripts/check-dependency-audit.js` fails the gate on any override entry
+       that is missing them, so an override can never be silent.
+     - `expires` may be at most **90 days** after `added`; the gate treats an
+       expired override as absent, so the build fails again until the entry is
+       renewed (with a fresh look at whether a fix has since landed) or the
+       vulnerability is fixed. Expired entries are surfaced in both the gate
+       output and the compliance report for renewal.
    - Do **not** silence the audit without a corresponding exception entry.
 
 ## Dependabot PRs

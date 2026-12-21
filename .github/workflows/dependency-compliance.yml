@@ -12,6 +12,8 @@ jobs:
   compliance:
     name: Audit ${{ matrix.package }}
     runs-on: ubuntu-latest
+    env:
+      DEPENDENCY_AUDIT_FAIL_SEVERITY: high
     strategy:
       fail-fast: false
       matrix:
