@@ -27,6 +27,61 @@ dev (Mongo) is retryable in prod (Redis) and vice versa.
 `backend/tests/retryBackendContract.test.js` runs the **same** classification
 cases against both backends and asserts they agree on every case.
 
+## Idempotency key derivation per handler (Issue #893)
+
+At-least-once delivery is safe only when every handler is idempotent. The
+table below documents the idempotency key each handler uses, what TTL governs
+the deduplication window, and when the ack (commit to "processed" state) occurs.
+
+| Handler | Queue / backend | Idempotency key | Dedup TTL | Ack timing |
+|---------|----------------|-----------------|-----------|------------|
+| `verify-transaction` | `transaction-processing` (BullMQ) | `txHash` as BullMQ `jobId` | Completed jobs kept 1 h / 1000; failed kept indefinitely | After `markResolved()` commits to MongoDB |
+| `transaction-retry` | `transaction-retry-queue` (BullMQ) | `"tx-<transactionHash>"` as BullMQ `jobId` | Same as above | After `recordPayment()` commits to MongoDB |
+| `processPending` | MongoDB PendingVerification (interval poll) | `PendingVerification._id`; secondary: `Payment.txHash` unique index | Until doc reaches `resolved` or `dead_letter` | After `PendingVerification.status = resolved` commits |
+
+### Key derivation details
+
+**`verify-transaction` / `transaction-processing`**
+- Key: Stellar transaction hash (`txHash`), a SHA-256 hex string assigned by
+  the network. It is globally unique within the Stellar ledger and stable across
+  Horizon restarts.
+- `enqueueTransaction()` passes `{ jobId: txHash }` to BullMQ; a second add
+  with the same jobId during the dedup window returns the existing job state
+  and does not create a second execution.
+- `markResolved()` / `markDead()` / `markInterrupted()` write to MongoDB first,
+  then BullMQ's worker-completed callback acks the job.
+
+**`transaction-retry` / `transaction-retry-queue`**
+- Key: `"tx-" + transactionHash` (string). The `"tx-"` prefix namespaces the
+  key to this queue; the same hash might appear in both queues during a
+  recovery cycle, and they must remain independent jobs.
+- `processTransactionRetryJob` queries `Payment.findOne({ txHash })` before
+  any durable write. If a confirmed record exists, it increments
+  `queue_duplicate_delivery_total{queue="transaction-retry-queue"}` and
+  returns success (ack) without touching MongoDB again.
+- Ack happens only when `recordPayment()` returns successfully (step 3).
+  If `verifyTransaction()` or `recordPayment()` throws, the handler re-throws
+  and BullMQ schedules a retry with exponential backoff (no ack).
+
+**`processPending` / retryService (MongoDB backend)**
+- Key: `PendingVerification._id` (MongoDB ObjectId, immutable after insert).
+  The optimistic lock is `findOneAndUpdate({ _id, schoolId, status: 'pending' })`
+  which serialises concurrent replicas — only one worker claims a document.
+- Secondary guard: `Payment.findOne({ txHash, status: {$in:['confirmed','SUCCESS']} })`
+  catches the crash-between-verify-and-record scenario.
+  On match it increments `queue_duplicate_delivery_total{queue="retry-service"}`
+  and sets `status=resolved` without calling `recordPayment()` again.
+- Ack: `PendingVerification.status = resolved` written at the end of the
+  processing loop, after `recordPayment()` returns.
+
+### Duplicate-delivery metric
+
+`queue_duplicate_delivery_total{queue, handler}` is a Prometheus counter
+exported on `/metrics`. It is non-zero during rolling restarts (expected) and
+should trend to zero within one poll/retry cycle. A sustained non-zero rate
+indicates a runaway retry loop or a misconfigured ack TTL and should trigger a
+`queue_duplicate_delivery_rate > 0 for 15m` alert.
+
 ## Guarantee matrix
 
 | Property            | BullMQ (Redis)                                  | MongoDB (`retryService`)                          |

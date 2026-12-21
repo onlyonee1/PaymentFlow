@@ -147,6 +147,38 @@ async function redriveDeadLetter(id) {
 let _running = false;
 let _timer = null;
 
+/**
+ * Process pending verifications — MongoDB-backend retry worker.
+ *
+ * ── Idempotency key derivation (Issue #893) ───────────────────────────────────
+ *
+ * Handler: processPending (retryService)
+ * Queue:   MongoDB PendingVerification collection (status=pending, polled on interval)
+ * Key:     PendingVerification._id (MongoDB ObjectId, unique index)
+ *   Secondary guard: txHash unique index on the Payment collection.
+ *   Before writing a Payment record the handler queries Payment.findOne({txHash})
+ *   and skips (no-op) if a confirmed record already exists. This covers the race
+ *   between a pod crash after Stellar verification succeeds but before the
+ *   Payment write commits.
+ *
+ * Idempotency TTL: a PendingVerification doc transitions to `resolved` only
+ *   after the Payment record commits. If the process is killed between those two
+ *   steps the doc remains `processing`, is reset to `pending` by recoverPendingJobs()
+ *   on restart, and re-processed — the Payment.findOne guard makes the re-run a no-op.
+ *
+ * Ack semantics (Issue #893 — ack only after durable side effects commit):
+ *   The processing loop performs the following in order per document:
+ *     1. Idempotency check: query Payment collection by txHash.
+ *        If found (confirmed) → no-op, metric incremented, doc marked resolved.
+ *     2. Set status=processing (optimistic lock via findOneAndUpdate on {_id,schoolId}).
+ *        Only one replica can claim a doc; others see a no-match and skip.
+ *     3. verifyTransaction — may throw. Doc stays `processing`; crashed worker
+ *        is recovered as `pending` on the next restart.
+ *     4. recordPayment — durable side effect.
+ *        If this throws → doc remains `processing`; recovered on restart.
+ *     5. Only after step 4 completes does the loop update status=resolved (ack).
+ *   The at-least-once contract holds; step 1 makes re-delivery a no-op.
+ */
 async function processPendingVerifications() {
   if (_running) return;
   _running = true;
@@ -179,6 +211,26 @@ async function processPendingVerifications() {
       );
 
       try {
+        // Idempotency guard (Issue #893): if this txHash already has a confirmed
+        // Payment record, this delivery is a duplicate — no-op and mark resolved.
+        // This fires before any durable write so the check is cheap and safe.
+        const existingPayment = await Payment.findOne({
+          txHash: item.txHash,
+          status: { $in: ['confirmed', 'SUCCESS'] },
+        }).lean();
+        if (existingPayment) {
+          try {
+            const { queueDuplicateDeliveryTotal } = require('../metrics');
+            queueDuplicateDeliveryTotal.inc({ queue: 'retry-service', handler: 'processPending' });
+          } catch (_) { /* metrics not critical */ }
+          await PendingVerification.findOneAndUpdate(
+            { _id: item._id, schoolId: item.schoolId },
+            { status: 'resolved', resolvedAt: new Date(), lastError: null },
+          );
+          logger.info('Duplicate delivery suppressed — transaction already confirmed', { txHash: item.txHash });
+          continue;
+        }
+
         // Look up the school to get the correct wallet address for verification
         const school = await School.findOne({
           schoolId: item.schoolId,

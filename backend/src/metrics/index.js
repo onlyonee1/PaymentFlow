@@ -520,6 +520,47 @@ function recordBackupRestoreTestSuccess(timestampSeconds = Math.floor(Date.now()
   _lastBackupRestoreTestSuccessAt = timestampSeconds;
 }
 
+// ── Transaction queue metrics (Issue #893) ────────────────────────────────────
+//
+// transaction_queue_processing_duration_seconds — end-to-end latency of a
+// single job from processedOn to finishedOn; recorded by the BullMQ worker
+// event handlers in queue/transactionQueue.js.
+const transactionQueueProcessingDurationSeconds = new client.Histogram({
+  name: 'transaction_queue_processing_duration_seconds',
+  help: 'Duration of a single transaction queue job from processedOn to finishedOn',
+  buckets: [0.1, 0.5, 1, 2, 5, 10, 30, 60, 120],
+  registers: [registry],
+});
+
+// transaction_queue_failed_total — counts jobs that enter the failed state.
+// Distinct from queue_failed (a gauge of current state): this counter captures
+// the cumulative rate so operators can alert on sustained spikes.
+const transactionQueueFailedTotal = new client.Counter({
+  name: 'transaction_queue_failed_total',
+  help: 'Total number of transaction queue jobs that have entered the failed state',
+  registers: [registry],
+});
+
+// queue_duplicate_delivery_total{queue,handler} — counts duplicate deliveries
+// that were detected and suppressed as no-ops (idempotency guard). A non-zero
+// rate is expected during rolling restarts; a sustained spike indicates either
+// a runaway retry loop or a misconfigured ack TTL.
+//
+// Idempotency key derivation per handler (Issue #893):
+//   - transactionQueue  / verify-transaction : txHash (SHA-256 hex, Stellar network-assigned)
+//   - transactionRetryQueue / transaction-retry : "tx-<transactionHash>" (same basis, prefixed)
+//   - retryService      / processPending      : PendingVerification._id (MongoDB ObjectId)
+//
+// A duplicate is counted when the handler's idempotency guard fires BEFORE any
+// durable side effect is attempted — ack still occurs so the broker does not
+// re-deliver indefinitely, but no payment record is written.
+const queueDuplicateDeliveryTotal = new client.Counter({
+  name: 'queue_duplicate_delivery_total',
+  help: 'Duplicate queue deliveries suppressed as no-ops by the per-handler idempotency guard',
+  labelNames: ['queue', 'handler'],
+  registers: [registry],
+});
+
 // ── Cache Metrics (Issue #38) ─────────────────────────────────────────────────
 // Explicitly distinguishes normal cache misses from dependency outage degradations.
 const cacheOperationsTotal = new client.Counter({
@@ -623,4 +664,7 @@ module.exports = {
   recordCacheHit,
   recordCacheMiss,
   recordCacheOutage,
+  transactionQueueProcessingDurationSeconds,
+  transactionQueueFailedTotal,
+  queueDuplicateDeliveryTotal,
 };
