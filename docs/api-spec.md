@@ -8,6 +8,7 @@ All error responses follow the [Error Responses](#error-responses) format.
 
 ## Table of Contents
 
+- [OpenAPI Spec and Route Drift Report](#openapi-spec-and-route-drift-report)
 - [Authentication](#authentication)
 - [School Context](#school-context)
 - [Idempotency](#idempotency)
@@ -25,6 +26,24 @@ All error responses follow the [Error Responses](#error-responses) format.
 - [Admin](#admin)
 - [Error Responses](#error-responses)
 - [Fee Adjustment Rules](#fee-adjustment-rules)
+
+---
+
+## OpenAPI Spec and Route Drift Report
+
+The machine-readable contract for this API is published at
+[`docs/openapi.yaml`](openapi.yaml) (also served at `GET /api/docs.json`), and
+the human-readable reference below documents the same surface.
+
+Route drift between the implemented backend routes and the published spec is
+gated in CI by `scripts/check-openapi-route-drift.js`, which enumerates every
+registered Express route and diffs the path inventory against the spec paths.
+The generated diff — totals, undocumented route groups with their reviewed
+exclusion annotations, and per-path method coverage — is published at
+[`docs/reports/openapi-route-drift.md`](reports/openapi-route-drift.md); that
+report is the canonical place to check the current inventory before adding or
+changing an endpoint. Undocumented routes without a reviewed inline exclusion,
+and phantom spec entries with no implemented route, both fail CI.
 
 ---
 
@@ -140,7 +159,7 @@ Returns only active schools by default.
 
 ### Get a school
 ```
-GET /api/schools/:schoolId
+GET /api/schools/:schoolSlug
 ```
 **Response `200`** — school object. **`404`** if not found.
 
@@ -165,14 +184,14 @@ Authorization: Bearer <token>
 
 ### Update a school — admin only
 ```
-PATCH /api/schools/:schoolId
+PATCH /api/schools/:schoolSlug
 Authorization: Bearer <token>
 ```
 **Response `200`** — updated school object.
 
 ### Deactivate a school — admin only
 ```
-DELETE /api/schools/:schoolId
+DELETE /api/schools/:schoolSlug
 Authorization: Bearer <token>
 ```
 **Response `200`**
@@ -182,7 +201,7 @@ Authorization: Bearer <token>
 
 ### Deactivate a school (explicit endpoint) — admin only
 ```
-PATCH /api/schools/:schoolId/deactivate
+PATCH /api/schools/:schoolSlug/deactivate
 Authorization: Bearer <token>
 ```
 Sets `isActive: false`. Deactivated schools are excluded from `GET /api/schools` by default and all payment operations return `404 SCHOOL_NOT_FOUND` via the school context middleware.
@@ -195,7 +214,7 @@ Sets `isActive: false`. Deactivated schools are excluded from `GET /api/schools`
 
 ### Reactivate a school — admin only
 ```
-PATCH /api/schools/:schoolId/activate
+PATCH /api/schools/:schoolSlug/activate
 Authorization: Bearer <token>
 ```
 Sets `isActive: true`. The school immediately becomes visible in `GET /api/schools` and accepts payment operations again.
