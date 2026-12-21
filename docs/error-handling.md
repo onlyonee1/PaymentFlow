@@ -133,3 +133,31 @@ this codebase's control.
      a one-time fix.
 - This list is intentionally not actioned beyond item 1 in this change; it exists so
   the trade-off is an explicit, revisitable decision rather than an implicit one.
+
+---
+
+## Error Code Catalog Contract (issue #945)
+
+Every error code the backend emits is part of the published catalog in
+[`docs/error-codes.md`](error-codes.md), and each catalog entry documents the
+code's meaning, typical cause, and **caller remediation** so support loops can
+end on the caller's side.
+
+- The emitted-code inventory is derived from
+  `backend/src/errors/paymentErrorTaxonomy.js` (`TAXONOMY`), the
+  `ERROR_STATUS_MAP` in `backend/src/middleware/errorHandler.js`, and every
+  `code:` literal, `errorResponse(..., 'CODE')` argument, and
+  `new PaymentError('CODE')` argument across `backend/src`.
+- `scripts/check-error-code-catalog.js` cross-references that inventory against
+  the catalog and writes the coverage report at
+  `docs/reports/error-code-catalog-coverage.md`.
+- `tests/issue-945-error-code-catalog.test.js` runs the same cross-reference on
+  every `npm test`, so **a new error code cannot merge without a catalog entry**
+  — including meaning, typical cause, and caller remediation. Uppercase
+  literals that are not error codes (taxonomy category names, asset codes,
+  environment identifiers) are annotated as such in the script's reviewed
+  `NON_ERROR_CODES` list rather than silently skipped.
+- When adding a code: define it in the taxonomy/status map, add the catalog
+  row with remediation guidance, and update the subsystem group table in
+  [`docs/payment-error-taxonomy.md`](payment-error-taxonomy.md) if a new
+  subsystem is introduced.
