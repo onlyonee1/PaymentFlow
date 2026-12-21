@@ -21,6 +21,7 @@ StellarEduPay is a three-tier application: a Next.js frontend, a Node.js/Express
 - [Multi-School Tenancy](#multi-school-tenancy)
 - [Error Handling and Resilience](#error-handling-and-resilience)
 - [Fee Adjustment Rule Engine](#fee-adjustment-rule-engine)
+- [Architecture Decision Records](#architecture-decision-records)
 
 ---
 
@@ -833,3 +834,23 @@ The `tests/mongoPoolSizing.test.js` validates that the connection pool handles c
 ```bash
 npm test -- tests/mongoPoolSizing.test.js
 ```
+
+---
+
+## Architecture Decision Records
+
+Significant architectural choices — settlement network, idempotency strategy,
+webhook delivery model, multi-tenancy isolation, queue and retry backend
+selection ([ADR-005](adr/005-transaction-queue-and-retry-backend.md)), async
+report generation ([ADR-006](adr/006-async-report-generation.md)), and SSE
+stream authentication ([ADR-007](adr/007-sse-stream-authentication.md)) — are
+recorded as ADRs in [`docs/adr/`](adr/README.md).
+
+The [ADR index](adr/README.md#decision-index) lists every record with its
+status and deciders, and the [open decision
+backlog](adr/README.md#open-decision-backlog) tracks pending architectural
+decisions that still need a record or an acceptance decision. Changes with
+architecture impact must link the governing ADR (or add one) — see
+[`CONTRIBUTING.md`](../CONTRIBUTING.md) — and the sections above that
+describe a decided behaviour (queue durability, money representation,
+multi-school tenancy) defer to those records when wording drifts.

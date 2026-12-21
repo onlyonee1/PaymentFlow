@@ -1,8 +1,9 @@
 # ADR-005: Transaction Queue and Retry Backend Selection
 
 **Status:** Accepted
-**Date:** 2024-05-08
-**Authors:** PaymentFlow Core Team
+**Date:** 2024-05-08 (indexed for the decision backlog in issue #947)
+**Review date:** 2027-05-08
+**Deciders:** PaymentFlow Core Team (queue and retry backend reviewers)
 
 ---
 

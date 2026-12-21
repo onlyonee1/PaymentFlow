@@ -496,6 +496,9 @@ The ten lowest-covered modules under `backend/src/services/` are tracked in foll
    - Update `README.md` if you added new features or changed setup
    - When synthetic-data screenshots are added or a change affects a school finance screen, update the corresponding image and annotation in `docs/user-guide/assets/`
    - Add inline code comments for complex logic
+4. **Record architecture-impact decisions**
+   - If the change has architecture impact (new runtime dependency, security-model change, hard-to-reverse data model change, or a choice between reasonable alternatives), follow the [ADR process](docs/adr/README.md): add or update an Architecture Decision Record with context, alternatives considered, and consequences, and list it in the [decision index / open backlog](docs/adr/README.md#decision-index).
+   - Decisions that shipped through a merged PR without a record must be backfilled retroactively — see the [open decision backlog](docs/adr/README.md#open-decision-backlog) for known gaps and the retroactive entries added for issue #947.
 
 ### Submitting Your PR
 
@@ -555,7 +558,7 @@ Your PR must meet these criteria before merging:
 
 ## 🏗 Architecture Guidelines
 
-Start with the [multi-tenancy guide](docs/architecture/multi-tenancy.md) and the [shared-schema ADR](docs/adr/ADR-001-multi-tenancy.md) before changing tenant-owned features.
+Start with the [multi-tenancy guide](docs/architecture/multi-tenancy.md) and the [shared-schema ADR](docs/adr/ADR-001-multi-tenancy.md) before changing tenant-owned features. For any change with architecture impact, also read the [ADR index and open decision backlog](docs/adr/README.md) first — an existing record may already constrain the approach you were about to pick.
 
 ### Service-Oriented Architecture
 
@@ -1000,13 +1003,23 @@ When a code file implements a decision described in an ADR, add a comment near t
 
 ### Existing ADRs
 
-| ADR | Decision |
-|-----|---------|
-| [ADR-001](docs/adr/001-stellar-for-settlement.md) | Use Stellar Network for payment settlement |
-| [ADR-002](docs/adr/002-idempotency-strategy.md) | Idempotency strategy for payment verification |
-| [ADR-003](docs/adr/003-webhook-delivery-model.md) | Webhook delivery model |
-| [ADR-004](docs/adr/004-multi-tenancy-isolation.md) | Multi-tenancy isolation approach |
-| [ADR-005](docs/adr/005-transaction-queue-and-retry-backend.md) | Transaction queue and retry backend selection |
+The full decision index — including status, deciders, review dates, and the
+[open decision backlog](docs/adr/README.md#open-decision-backlog) of pending
+architectural decisions — lives in [`docs/adr/README.md`](docs/adr/README.md).
+
+| ADR | Decision | Status |
+|-----|---------|--------|
+| [ADR-001](docs/adr/001-stellar-for-settlement.md) | Use Stellar Network for payment settlement | Accepted |
+| [ADR-002](docs/adr/002-idempotency-strategy.md) | Idempotency strategy for payment verification | Accepted |
+| [ADR-003](docs/adr/003-webhook-delivery-model.md) | Webhook delivery model | Accepted |
+| [ADR-004](docs/adr/004-multi-tenancy-isolation.md) | Multi-tenancy isolation approach | Superseded by shared-schema multi-tenancy |
+| [ADR-005](docs/adr/005-transaction-queue-and-retry-backend.md) | Transaction queue and retry backend selection | Accepted |
+| [ADR-006](docs/adr/006-async-report-generation.md) | Async report generation model | Accepted |
+| [ADR-007](docs/adr/007-sse-stream-authentication.md) | Server-Sent Events stream authentication scheme | Accepted |
+
+Topic-numbered records (payment provider selection, timeout/retry semantics,
+webhook ownership and HMAC signing, Horizon failover boundaries, shared-schema
+multi-tenancy) are listed in the same index.
 
 ---
 
