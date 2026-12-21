@@ -259,6 +259,73 @@ async function verifyAuditChain(schoolId, { limit = 1000 } = {}) {
 
 /** Maximum number of rows that may be exported in a single request. */
 const MAX_EXPORT_ROWS = 10000;
+const MAX_EXPORT_SPAN_DAYS = 366;
+
+function createExportError(code, message, details) {
+  const err = new Error(message);
+  err.code = code;
+  err.status = 400;
+  if (details) err.details = details;
+  return err;
+}
+
+function buildAuditExportQuery(filters = {}) {
+  const {
+    schoolId, action, targetType, performedBy, result,
+    startDate, endDate,
+  } = filters;
+
+  const query = { schoolId };
+  if (action)      query.action      = action;
+  if (targetType)  query.targetType  = targetType;
+  if (performedBy) query.performedBy = performedBy;
+  if (result)      query.result      = result;
+  if (startDate || endDate) {
+    query.createdAt = {};
+    if (startDate) query.createdAt.$gte = new Date(startDate);
+    if (endDate)   query.createdAt.$lte = new Date(endDate);
+  }
+  return query;
+}
+
+function validateAuditExportBounds(filters = {}) {
+  const { startDate, endDate, limit: requestedLimit } = filters;
+
+  if (startDate || endDate) {
+    const start = startDate ? new Date(startDate) : null;
+    const end = endDate ? new Date(endDate) : null;
+    if ((start && Number.isNaN(start.getTime())) || (end && Number.isNaN(end.getTime()))) {
+      throw createExportError('INVALID_DATE_RANGE', 'Audit export date range is invalid');
+    }
+    if (start && end && start > end) {
+      throw createExportError('INVALID_DATE_RANGE', 'startDate must be before or equal to endDate');
+    }
+    if (start && end) {
+      const spanDays = (end - start) / 86400000;
+      if (spanDays > MAX_EXPORT_SPAN_DAYS) {
+        throw createExportError(
+          'RANGE_TOO_LARGE',
+          `Audit export range exceeds the maximum of ${MAX_EXPORT_SPAN_DAYS} days`,
+          { maxDays: MAX_EXPORT_SPAN_DAYS },
+        );
+      }
+    }
+  }
+
+  if (requestedLimit !== undefined) {
+    const parsedLimit = parseInt(requestedLimit, 10);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1) {
+      throw createExportError('VALIDATION_ERROR', 'limit must be a positive integer');
+    }
+    if (parsedLimit > MAX_EXPORT_ROWS) {
+      throw createExportError(
+        'ROW_LIMIT_EXCEEDED',
+        `Audit export limit exceeds the maximum of ${MAX_EXPORT_ROWS} rows`,
+        { maxRows: MAX_EXPORT_ROWS },
+      );
+    }
+  }
+}
 
 /**
  * exportAuditLogs — fetch up to MAX_EXPORT_ROWS matching records and return
@@ -272,25 +339,10 @@ const MAX_EXPORT_ROWS = 10000;
  * @returns {Promise<Array>}  array of plain audit log objects
  */
 async function exportAuditLogs(filters = {}) {
-  const {
-    schoolId, action, targetType, performedBy, result,
-    startDate, endDate,
-    limit: requestedLimit,
-  } = filters;
-
-  const query = { schoolId };
-  if (action)      query.action      = action;
-  if (targetType)  query.targetType  = targetType;
-  if (performedBy) query.performedBy = performedBy;
-  if (result)      query.result      = result;
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) query.createdAt.$gte = new Date(startDate);
-    if (endDate)   query.createdAt.$lte = new Date(endDate);
-  }
+  const query = buildAuditExportQuery(filters);
 
   const rowLimit = Math.min(
-    Math.max(parseInt(requestedLimit, 10) || MAX_EXPORT_ROWS, 1),
+    Math.max(parseInt(filters.limit, 10) || MAX_EXPORT_ROWS, 1),
     MAX_EXPORT_ROWS,
   );
 
@@ -298,6 +350,27 @@ async function exportAuditLogs(filters = {}) {
     .sort({ createdAt: 1 })
     .limit(rowLimit)
     .lean();
+}
+
+/**
+ * Stream matching audit records oldest-first without buffering the result set.
+ *
+ * @param {object} filters - Audit export filters
+ * @yields {object} Plain audit log object
+ */
+async function* streamAuditLogs(filters = {}) {
+  validateAuditExportBounds(filters);
+  const query = buildAuditExportQuery(filters);
+  const rowLimit = parseInt(filters.limit, 10) || MAX_EXPORT_ROWS;
+  const cursor = AuditLog.find(query)
+    .sort({ createdAt: 1 })
+    .limit(rowLimit)
+    .lean()
+    .cursor({ batchSize: 500 });
+
+  for await (const entry of cursor) {
+    yield entry;
+  }
 }
 
 /**
@@ -331,6 +404,7 @@ module.exports = {
   getAuditLogs,
   getRecentAuditLogs,
   exportAuditLogs,
+  streamAuditLogs,
   getAuditHealth,
   verifyAuditChain,
   archiveAuditLogs,
@@ -341,4 +415,5 @@ module.exports = {
   _verifyCursor,
   CURSOR_TTL_MS,
   MAX_EXPORT_ROWS,
+  MAX_EXPORT_SPAN_DAYS,
 };

@@ -12,6 +12,8 @@ const schoolId = Joi.string().max(200);
 const token = Joi.string().max(4096).allow('');
 const numeric = Joi.number();
 const date = Joi.string().isoDate().strict();
+const MAX_AUDIT_EXPORT_SPAN_DAYS = 366;
+const MAX_AUDIT_EXPORT_ROWS = 10000;
 
 function query(fields) {
   return Joi.object({ schoolId, ...fields }).prefs({ stripUnknown: true });
@@ -51,8 +53,32 @@ module.exports = {
   schoolList: query({ includeInactive: flag }),
   auditExport: auditQuerySchema.fork(['page', 'limit'], (field) => field.optional()).keys({
     schoolId,
-    limit: positive.max(10000).default(10000),
+    limit: positive.default(MAX_AUDIT_EXPORT_ROWS),
     format: Joi.string().valid('csv', 'json'),
+  }).custom((value, helpers) => {
+    if (value.limit > MAX_AUDIT_EXPORT_ROWS) {
+      return helpers.error('any.invalid', {
+        message: `Audit export limit exceeds the maximum of ${MAX_AUDIT_EXPORT_ROWS} rows`,
+        code: 'ROW_LIMIT_EXCEEDED',
+      });
+    }
+    if (value.startDate && value.endDate) {
+      const start = new Date(value.startDate);
+      const end = new Date(value.endDate);
+      if (start > end) {
+        return helpers.error('any.invalid', {
+          message: 'startDate must be before or equal to endDate',
+          code: 'INVALID_DATE_RANGE',
+        });
+      }
+      if ((end - start) / 86400000 > MAX_AUDIT_EXPORT_SPAN_DAYS) {
+        return helpers.error('any.invalid', {
+          message: `Audit export range exceeds the maximum of ${MAX_AUDIT_EXPORT_SPAN_DAYS} days`,
+          code: 'RANGE_TOO_LARGE',
+        });
+      }
+    }
+    return value;
   }),
   retentionList: query({ limit: positive.max(200).default(50) }),
   analyticsTrend: query({ period: Joi.string().valid('daily', 'weekly', 'monthly') }),
