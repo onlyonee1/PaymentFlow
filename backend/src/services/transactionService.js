@@ -2,6 +2,7 @@
 
 const Payment = require("../models/paymentModel");
 const Outbox = require("../models/outboxModel");
+const { nextOutboxSeq } = require("../models/outboxSequenceModel");
 const { generateReferenceCode } = require("../utils/generateReferenceCode");
 const logger = require("../utils/logger").child("TransactionService");
 const paymentEvents = require("../events/paymentEvents");
@@ -39,11 +40,13 @@ async function savePayment(data, options = {}) {
     const payment = await Payment.create(data, { session, writeConcern: FINANCIAL_WRITE_CONCERN });
 
     const eventId = uuidv4();
+    const aggregateSeq = await nextOutboxSeq(payment.txHash, { session });
     await Outbox.create({
       eventId,
       eventType: "payment.saved",
       aggregateId: payment.txHash,
       aggregateType: "payment",
+      aggregateSeq,
       payload: payment.toObject(),
     }, { session, writeConcern: FINANCIAL_WRITE_CONCERN });
 

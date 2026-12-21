@@ -3,6 +3,7 @@
 const Refund = require('../models/refundModel');
 const Payment = require('../models/paymentModel');
 const Outbox = require('../models/outboxModel');
+const { nextOutboxSeq } = require('../models/outboxSequenceModel');
 const { v4: uuidv4 } = require('uuid');
 const logger = require('../utils/logger').child('RefundService');
 const { amountsEqual } = require('../utils/stellarAmount');
@@ -80,11 +81,13 @@ async function initiateRefund(schoolId, originalTxHash, studentId, amount, reaso
     await payment.save();
 
     const eventId = uuidv4();
+    const aggregateSeq = await nextOutboxSeq(originalTxHash);
     await Outbox.create({
       eventId,
       eventType: 'refund.initiated',
       aggregateId: originalTxHash,
       aggregateType: 'payment',
+      aggregateSeq,
       payload: {
         refundId: refund._id.toString(),
         schoolId,
@@ -131,11 +134,13 @@ async function approveRefund(refundId, approvedBy) {
   const updated = await refund.save();
 
   const eventId = uuidv4();
+  const aggregateSeq = await nextOutboxSeq(refund.originalTxHash);
   await Outbox.create({
     eventId,
     eventType: 'refund.approved',
     aggregateId: refund.originalTxHash,
     aggregateType: 'payment',
+    aggregateSeq,
     payload: {
       refundId: refund._id.toString(),
       schoolId: refund.schoolId,
@@ -237,11 +242,13 @@ async function updateRefundStatus(refundId, newStatus, txHash = null, failureRea
     const updated = await lockedRefund.save();
 
     const eventId = uuidv4();
+    const aggregateSeq = await nextOutboxSeq(lockedRefund.originalTxHash);
     await Outbox.create({
       eventId,
       eventType: 'refund.status_changed',
       aggregateId: lockedRefund.originalTxHash,
       aggregateType: 'payment',
+      aggregateSeq,
       payload: {
         refundId: lockedRefund._id.toString(),
         schoolId: lockedRefund.schoolId,
