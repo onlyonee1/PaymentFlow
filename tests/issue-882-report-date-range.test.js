@@ -1,5 +1,12 @@
 'use strict';
 
+jest.mock('../backend/src/utils/logger', () => ({
+  child: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
+  info: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
+
 const {
   localDateStartUtc,
   reportDateRange,
