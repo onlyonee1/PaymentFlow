@@ -244,8 +244,8 @@ async function updateInstallmentStatus(req, res, next) {
       installment.paidAt = new Date();
     }
 
-    if (instalment.paid && !instalment.paidAt) {
-      instalment.paidAt = new Date();
+    if (installment.paid && !installment.paidAt) {
+      installment.paidAt = new Date();
     }
 
     // Auto-complete the plan when every instalment is paid.
@@ -263,9 +263,9 @@ async function updateInstallmentStatus(req, res, next) {
         targetType: 'payment_plan',
         details: {
           installmentIndex: idx,
-          paid: instalment.paid,
-          paidAmount: instalment.paidAmount,
-          outstandingBalance: Math.max(0, instalment.amount - instalment.paidAmount),
+          paid: installment.paid,
+          paidAmount: installment.paidAmount,
+          outstandingBalance: Math.max(0, installment.amount - installment.paidAmount),
         },
         result: 'success',
         ipAddress: req.auditContext.ipAddress,
