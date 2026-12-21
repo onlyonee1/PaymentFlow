@@ -624,6 +624,8 @@ async function generateAccountingCsvStream({ res, ...options } = {}) {
 module.exports = {
   generateReport,
   aggregateByDate,
+  localDateStartUtc,
+  reportDateRange,
   reportToCsv,
   generateAccountingCsv,
   generateAccountingCsvStream,

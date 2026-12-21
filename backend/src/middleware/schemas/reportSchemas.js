@@ -25,11 +25,17 @@ const reportQuerySchema = Joi.object({
     const start = new Date(startDate);
     const end   = new Date(endDate);
     if (start > end) {
-      return helpers.error('any.invalid', { message: 'startDate must be before or equal to endDate' });
+      return helpers.error('any.invalid', {
+        message: 'startDate must be before or equal to endDate',
+        code: 'INVALID_DATE_RANGE',
+      });
     }
     const diffDays = (end - start) / (1000 * 60 * 60 * 24);
     if (diffDays > MAX_RANGE_DAYS) {
-      return helpers.error('any.invalid', { message: `Date range exceeds the maximum of ${MAX_RANGE_DAYS} days` });
+      return helpers.error('any.invalid', {
+        message: `Date range exceeds the maximum of ${MAX_RANGE_DAYS} days`,
+        code: 'RANGE_TOO_LARGE',
+      });
     }
   }
   return value;
