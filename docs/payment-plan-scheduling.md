@@ -11,7 +11,8 @@ and runs automated due-date reminders via `instalmentReminderService`.
 `POST /api/payment-plans/:studentId`
 
 Each instalment can carry an explicit `dueDate`, or the backend can compute due
-dates automatically from `startDate` + `intervalDays`.
+dates automatically from `startDate` + `intervalDays`, or from a calendar
+`frequency`.
 
 ```json
 {
@@ -27,6 +28,22 @@ dates automatically from `startDate` + `intervalDays`.
 
 This creates three instalment records with due dates on 2024-09-01, 2024-10-01,
 and 2024-11-01.
+
+### Calendar-month scheduling
+
+Use `"frequency": "monthly"` for an anchor-based calendar schedule. The policy
+is **clamp-to-month**: the original anchor day is retained, but a shorter month
+uses its final valid day. A skipped month is never omitted.
+
+For an anchor of `2024-01-31`, the generated dates are:
+
+```text
+2024-01-31, 2024-02-29, 2024-03-31, 2024-04-30
+```
+
+The original anchor date is stored in each generated instalment's `anchorDate`
+field for auditability. The schedule is deterministic for a given anchor date
+and frequency.
 
 ## Partial payments
 
