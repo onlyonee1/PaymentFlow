@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { generateStellarPaymentUri, availableMemoTypes } from "../utils/stellarUri";
 import { encodeMemo } from "../utils/stellarMemo";
 import { getStudent, getPaymentInstructions, getStudentPayments, getStudentBalance, getPaymentRefunds, getPaymentPlan } from "../services/api";
-import { createPaymentIntent } from "../services/api";
+import { getOrFetchIntent, invalidateIntent, validateIntentPayload } from "../services/paymentIntentCache";
 import DisputeForm from "./DisputeForm";
 import VirtualTransactionList from "./VirtualTransactionList";
 import { useSessionGuard } from "../hooks/useSessionGuard";
@@ -174,7 +174,9 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
     setRefreshing(true);
     setError("");
     try {
-      const { data } = await createPaymentIntent(student.studentId, { signal: controller.signal });
+      // Evict the cache entry so getOrFetchIntent always fetches fresh on refresh.
+      invalidateIntent(student.studentId);
+      const { data } = await getOrFetchIntent(student.studentId, controller.signal);
       if (controller.signal.aborted) return;
       setAmountChange(String(intent.amount) === String(data.amount) ? null : { from: intent.amount, to: data.amount });
       setInstructions({ ...instructions, feeAmount: data.amount, memo: data.memo });
@@ -238,7 +240,7 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
       if (stuRes.status === "rejected") throw stuRes.reason;
 
       if (instrRes.status === "rejected") throw instrRes.reason;
-      const { data } = await createPaymentIntent(id, { signal });
+      const { data } = await getOrFetchIntent(id, signal);
       if (signal.aborted) return;
       setStudent(stuRes.value?.data ?? null);
       setInstructions({ ...instrRes.value.data, feeAmount: data.amount, memo: data.memo });
@@ -648,8 +650,48 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
                 </div>
               </div>
 
-              {/* QR Code */}
+              {/* QR Code — blocked until amount, asset, and memo are validated (#870) */}
               {instructions.walletAddress && instructions.memo && (() => {
+                // Run full payload validation before rendering any QR code.
+                // A partial or stale payload produces scan failures at the till.
+                const payloadCheck = validateIntentPayload(intent, instructions);
+                if (!payloadCheck.valid) {
+                  return (
+                    <div
+                      role="alert"
+                      aria-label="QR code unavailable"
+                      style={{
+                        padding: "1.25rem",
+                        borderRadius: 8,
+                        border: "1px solid var(--border, #e7e9f3)",
+                        background: "var(--card-bg, #fff)",
+                        textAlign: "center",
+                        color: "var(--text-muted, #64748b)",
+                        fontSize: "0.875rem",
+                      }}
+                    >
+                      <div style={{ marginBottom: "0.5rem" }}>⚠️</div>
+                      <p style={{ margin: "0 0 0.5rem" }}>
+                        {payloadCheck.reason === "intent_expired"
+                          ? t("paymentForm.rateExpired", "Rate expired")
+                          : t("paymentForm.qrUnavailable", "Payment details incomplete — QR unavailable")}
+                      </p>
+                      {payloadCheck.reason === "intent_expired" && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-dark"
+                          onClick={refreshRate}
+                          disabled={refreshing || disabled}
+                        >
+                          {refreshing
+                            ? t("paymentForm.rateRefreshing", "Refreshing…")
+                            : t("paymentForm.regenerateQr", "Regenerate QR")}
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+
                 const nonNative = instructions.acceptedAssets?.find(
                   a => a.code !== "XLM" && a.type !== "native"
                 );
