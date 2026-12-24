@@ -90,6 +90,26 @@ groups:
             silently. Check the workflow run history in GitHub Actions.
           runbook_url: "https://github.com/olarh0170-netizen/PaymentFlow/blob/main/docs/runbooks/backup-recovery.md"
 
+      # ── Warning: backup-verify-heartbeat has not been received (issue #926) ─
+      # backup_last_verify_timestamp_seconds is set by verify-latest-backup.sh
+      # via POST /api/internal/backup-verify-heartbeat after all checks pass.
+      # The 8-day threshold gives one missed weekly run before alerting.
+      - alert: BackupVerifyStale
+        expr: >
+          backup_last_verify_timestamp_seconds > 0
+          and (time() - backup_last_verify_timestamp_seconds) > 691200
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Backup restore verification has not succeeded in over 8 days"
+          description: >
+            backup_last_verify_timestamp_seconds indicates the last
+            successful verify-latest-backup.sh run was
+            {{ $value | humanizeDuration }} ago (threshold: 8 days).
+            Check the backup-verify container logs for VERIFICATION FAILED.
+          runbook_url: "https://github.com/olarh0170-netizen/PaymentFlow/blob/main/docs/backup-and-restore.md"
+
       # ── Warning: backup restore has not been verified within 8 days ──────
       # last_backup_verification_age_seconds is recomputed on every scrape by
       # backend/src/metrics/index.js from the timestamp recorded via
