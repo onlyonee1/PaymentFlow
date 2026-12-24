@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-20T17:20:30.637Z",
+  "periodStart": "2025-07-07",
+  "periodEnd": "2025-07-14",
+  "accounts": [
+    {
+      "alias": "fixture-account-0",
+      "publicKey": "GE7F08011A08A6E76A71F573F7373104CAE55DEB3C7DCA825DD52289",
+      "creationHeight": 0,
+      "balance": 10000,
+      "archived": false
+    },
+    {
+      "alias": "fixture-account-1",
+      "publicKey": "G1E765959FFB4914AABBE207B57926626097436AF6BEA8ED928C5426",
+      "creationHeight": 0,
+      "balance": 10000,
+      "archived": false
+    },
+    {
+      "alias": "fixture-account-2",
+      "publicKey": "GCC1E5807590659184CDD632DD1C673F4D7977865DD6742700C6232D",
+      "creationHeight": 0,
+      "balance": 10000,
+      "archived": false
+    },
+    {
+      "alias": "fixture-account-3",
+      "publicKey": "G8928A43AB2BB63AE9B19D07539BB41EBBFDC73CAB78E81D1CE2C6EB",
+      "creationHeight": 0,
+      "balance": 10000,
+      "archived": false
+    },
+    {
+      "alias": "fixture-account-4",
+      "publicKey": "GB61FB7F2F24C9193903121033BFED4FF43FB1CD0983639222E7D31C",
+      "creationHeight": 0,
+      "balance": 10000,
+      "archived": false
+    }
+  ]
+}
