@@ -37,18 +37,20 @@ on:
         required: false
         default: false
 
+permissions: {}
+
 jobs:
   setup:
     name: "Node.js setup (${{ inputs.cache-scope }})"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
       # Pin Node.js version to the value declared in .nvmrc — single source of
       # truth for Node versions across the monorepo. No hard-coded version
       # strings in workflow files.
       - name: Set up Node.js (from .nvmrc)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
         with:
           node-version-file: ".nvmrc"
 
@@ -56,7 +58,7 @@ jobs:
       # so that any dependency change in any workspace invalidates the cache.
       # restore-keys provides a partial-hit fallback so we never start cold.
       - name: Cache node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
         id: cache
         with:
           path: |

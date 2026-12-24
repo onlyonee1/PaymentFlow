@@ -17,8 +17,8 @@ jobs:
       matrix:
         package: [., backend, frontend]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
         with:
           node-version-file: '.nvmrc'
           cache: npm
@@ -42,7 +42,7 @@ jobs:
             cat dependency-report-${{ matrix.package == '.' && 'root' || matrix.package }}.md
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload compliance report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
         with:
           name: dependency-compliance-${{ matrix.package == '.' && 'root' || matrix.package }}
           path: |

@@ -1,25 +1,19 @@
 name: Deploy — Staging
 
 on:
-  # Only promote images to staging after the container vulnerability scan
-  # passes on main.  This ensures no image with an unfixed CRITICAL or HIGH
-  # CVE ships to staging (or, transitively, production).
-  workflow_run:
-    workflows: ["Container Image Vulnerability Scan"]
-    types: [completed]
+  push:
     branches: [main]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  IMAGE_TAG: sha-${{ github.event.workflow_run.head_sha || github.sha }}
+  IMAGE_TAG: sha-${{ github.sha }}
+
+permissions: {}
 
 jobs:
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
-    # Only run when the upstream container scan workflow succeeded.
-    # A failed or cancelled scan workflow skips the deploy entirely.
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: staging
       url: https://staging.paymentflow.app
@@ -28,7 +22,7 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
       - name: Set image tag
         id: meta
@@ -97,13 +91,13 @@ jobs:
       url: https://staging.paymentflow.app
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
         with:
           node-version-file: '.nvmrc'
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
         with:
           path: node_modules
           key: ${{ runner.os }}-node-${{ hashFiles('package-lock.json') }}

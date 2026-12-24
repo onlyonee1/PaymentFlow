@@ -19,6 +19,8 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+permissions: {}
+
 jobs:
   rollback:
     name: Roll back ${{ github.event.inputs.environment }} to ${{ github.event.inputs.image_tag }}
@@ -31,7 +33,7 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
       - uses: actions/setup-node@v6
         with:

@@ -22,7 +22,7 @@ jobs:
     steps:
       # Keep the workspace and Chromatic configuration on the trusted base branch.
       # The fork build is downloaded only as static data and is never executed here.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -31,7 +31,7 @@ jobs:
           SOURCE_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: git fetch --no-tags "https://github.com/${SOURCE_REPO}.git" "$SOURCE_SHA"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@cc203385981b70ca67bb5752edd4b03d87c1b430  # v4.1.9
         with:
           name: storybook-static
           path: ${{ runner.temp }}/storybook-static

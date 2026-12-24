@@ -30,6 +30,8 @@ on:
       - 'stryker.auth.config.mjs'
   workflow_dispatch: {}
 
+permissions: {}
+
 jobs:
   mutation-test-auth:
     name: Mutation test (auth middleware)
@@ -54,9 +56,9 @@ jobs:
           --health-start-period 20s
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
         with:
           node-version-file: '.nvmrc'
 
@@ -64,7 +66,7 @@ jobs:
       # Stryker's own incremental cache (.stryker-tmp/) is NOT cached here
       # because the cache key would need to include all source + test content.
       # The job runs fast enough that incremental caching is optional.
-      - uses: actions/cache@v6
+      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
         with:
           path: |
             backend/node_modules
@@ -102,7 +104,7 @@ jobs:
       # review even when the job fails (surviving mutants need investigation).
       - name: Upload mutation report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
         with:
           name: mutation-report-auth-${{ github.run_id }}
           path: reports/mutation/

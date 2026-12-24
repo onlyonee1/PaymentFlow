@@ -22,6 +22,8 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+permissions: {}
+
 jobs:
   analyze:
     name: CodeQL analysis (JavaScript / TypeScript)
@@ -37,13 +39,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
       # Initialise the CodeQL tools and select the JavaScript/TypeScript query suite.
       # The "security-and-quality" suite runs the full set of security queries plus
       # quality queries (unused code, dead branches, etc.).
       - name: Initialise CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@fca7ace96b7d713c7f8f6e1b3ddb97d55e2df397  # v3.28.16
         with:
           languages: javascript-typescript
           queries: security-and-quality
@@ -53,10 +55,10 @@ jobs:
       # as a no-op placeholder; it is safe to leave in place if build-time
       # analysis is ever added for a compiled language.
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v3
+        uses: github/codeql-action/autobuild@fca7ace96b7d713c7f8f6e1b3ddb97d55e2df397  # v3.28.16
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@fca7ace96b7d713c7f8f6e1b3ddb97d55e2df397  # v3.28.16
         with:
           category: '/language:javascript-typescript'
           # Upload results to the Security → Code scanning tab.
