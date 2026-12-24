@@ -1,10 +1,70 @@
+# HorizontalPodAutoscaler for the worker deployment.
+#
+# Scaling rationale — see docs/autoscaling.md for the full policy.
+#
+# CPU is a lagging indicator for queue-driven workloads: workers sit idle while
+# polling for jobs, so CPU stays low even when the backlog is growing.  Instead,
+# two external metrics are used as leading indicators:
+#
+#   1. queue_age_seconds{queue="payment-processing"}
+#      — age of the oldest unprocessed job in the payment-processing queue.
+#        Target: ≤ 30 s.  Above this threshold, jobs are waiting too long and
+#        additional workers will help drain the backlog faster.
+#
+#   2. webhook_delivery_lag_seconds{queue="webhook-delivery"}
+#      — age of the oldest pending webhook delivery attempt.
+#        Target: ≤ 60 s.  Webhook delivery is lower-priority than payments, so
+#        a larger lag is acceptable before scaling, but persistent lag indicates
+#        workers are saturated by payment jobs and webhooks are queuing up.
+#
+# Both metrics are exposed by the backend /metrics endpoint (Prometheus format)
+# and made available to the HPA via the custom-metrics-apiserver adapter
+# (see docs/autoscaling.md for adapter setup).
+#
+# Scale-up behaviour:
+#   stabilizationWindowSeconds: 0 — react immediately when either metric
+#   exceeds its target.  Jobs queue faster than CPU warms up, so aggressive
+#   scale-out is preferred.
+#   Max 2 pods per 60 s — prevents thundering-herd: each new worker opens a
+#   Redis connection and BullMQ listener; too many at once can overwhelm the
+#   queue broker.
+#
+# Scale-down behaviour:
+#   stabilizationWindowSeconds: 600 — wait 10 minutes before scaling down.
+#   In-flight jobs can hold a worker busy for 2–5 minutes (Stellar settlement
+#   polling).  A 10-minute window ensures jobs finish before the pod is removed,
+#   avoiding duplicate-job risks from premature termination.
+#   Max 1 pod per 120 s — gradual scale-down avoids sudden connection storms on
+#   the remaining pods when several workers are removed at once.
+#
+# Min/max replicas:
+#   minReplicas: 2 — ensures at least two workers for fault tolerance; a single
+#   worker is a single point of failure for the payment queue.
+#   maxReplicas: 8 — sized to drain a 1000-job backlog within the SLO window
+#   while keeping total BullMQ concurrency within Redis connection limits.
+#
+# Prerequisites:
+#   - A metrics adapter deployment that exposes queue_age_seconds and
+#     webhook_delivery_lag_seconds as custom/external metrics.
+#   - A Deployment named "worker" that uses durable queue acknowledgement and
+#     idempotency controls so duplicate-job risks from scaling events are safe.
+#   - Load tests must verify backlog clearance, graceful termination, and
+#     duplicate-job counters while scaling between minReplicas and maxReplicas
+#     before enabling this HPA in production.
+
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: worker
+  labels:
+    app: worker
   annotations:
-    # Requires the metrics adapter that exposes queue_age_seconds for worker.
     autoscaling.paymentflow.dev/queue-metric: queue_age_seconds
+    autoscaling.paymentflow.dev/delivery-lag-metric: webhook_delivery_lag_seconds
+    autoscaling.paymentflow.dev/rationale: >
+      CPU lags queue backlog growth for idle-polling workers.  queue_age_seconds
+      is a leading indicator for payment-processing throughput; webhook_delivery_lag_seconds
+      catches saturation that only manifests as delayed webhook fan-out.
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
@@ -14,23 +74,34 @@ spec:
   maxReplicas: 8
   behavior:
     scaleUp:
-      stabilizationWindowSeconds: 30
+      # React immediately when either metric exceeds its target — queue growth
+      # outpaces the time it takes for CPU to reflect the backlog.
+      stabilizationWindowSeconds: 0
       selectPolicy: Max
       policies:
+        # Add at most 2 pods per minute to avoid overwhelming the Redis broker
+        # with simultaneous new BullMQ listeners.
         - type: Pods
           value: 2
           periodSeconds: 60
-        - type: Percent
-          value: 100
-          periodSeconds: 60
     scaleDown:
+      # Wait 10 minutes before removing workers.  In-flight Stellar settlement
+      # polling jobs can run for 2–5 minutes; this window ensures they finish
+      # gracefully before the pod is terminated, preventing duplicate-job risks.
       stabilizationWindowSeconds: 600
       selectPolicy: Min
       policies:
+        # Remove at most 1 pod every 2 minutes during scale-down to avoid
+        # connection-pool storms on the remaining pods.
         - type: Pods
           value: 1
           periodSeconds: 120
   metrics:
+    # ── Primary scaling signal: payment queue backlog age ──────────────────
+    # Triggers scale-out when the oldest job in the payment-processing queue
+    # has been waiting more than 30 seconds.  This is a leading indicator that
+    # fires before throughput degrades, giving the new pods time to warm up
+    # and start processing before SLO thresholds are breached.
     - type: External
       external:
         metric:
@@ -41,3 +112,21 @@ spec:
         target:
           type: Value
           value: "30"
+
+    # ── Secondary scaling signal: webhook delivery lag ─────────────────────
+    # Triggers scale-out when webhook delivery is backed up beyond 60 seconds.
+    # Webhook delivery is lower-priority than payment processing, so a larger
+    # lag threshold is acceptable before scaling.  This signal catches cases
+    # where the queue_age_seconds metric stays below threshold because payment
+    # jobs are completing on time, but workers are saturated and webhook
+    # fan-out is delayed — an early warning of sustained overload.
+    - type: External
+      external:
+        metric:
+          name: webhook_delivery_lag_seconds
+          selector:
+            matchLabels:
+              queue: webhook-delivery
+        target:
+          type: Value
+          value: "60"

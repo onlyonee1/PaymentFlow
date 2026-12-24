@@ -13,6 +13,7 @@ rule_files:
   - "alerts/mongodb.yml"
   - "alerts/horizon_failover.yml"
   - "alerts/queue_backpressure.yml"
+  - "alerts/worker_autoscaling.yml"
   - "alerts/backup.yml"
   - "alerts/transaction_queue.yml"
   - "alerts/dead_letter_queue.yml"

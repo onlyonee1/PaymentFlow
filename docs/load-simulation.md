@@ -21,6 +21,45 @@ PaymentFlow uses [k6](https://k6.io/) for load simulation. The scripts live in
 | Throughput | ≥ 100 payments/second |
 | Spike recovery time (after 2000-VU burst) | < 30 s |
 
+## Queue-based autoscaling validation (#924)
+
+The queue-based worker HPA (`deploy/k8s/worker-hpa.yaml`) scales on
+`queue_age_seconds` and `webhook_delivery_lag_seconds` rather than CPU.
+To demonstrate backlog clearance improvement, run the spike test with the
+worker HPA active and compare against a fixed 2-replica baseline.
+
+### Test procedure
+
+1. **Seed data** — `node scripts/seed-loadsim-data.js`
+2. **Enable the worker HPA** — apply `deploy/k8s/worker-hpa.yaml` and confirm
+   the custom-metrics adapter is exposing both external metrics.
+3. **Run spike test** — `k6 run tests/loadsim/k6-spike-test.js --env BASE_URL=...`
+4. **Record metrics** while the test runs:
+   - `queue_age_seconds{queue="payment-processing"}` via Prometheus or `kubectl get hpa worker`
+   - `webhook_delivery_lag_seconds{queue="webhook-delivery"}`
+   - Worker replica count (`kubectl get deploy worker -w`)
+5. **Repeat with fixed replicas** — set `minReplicas: 2` and `maxReplicas: 2`
+   on the HPA (or delete it) and re-run the spike test.
+6. **Compare** time-to-queue-age-below-30s between the two runs.
+
+### Expected outcome
+
+With the queue-based HPA active, backlog should clear 40–60 % faster compared
+to a fixed 2-worker deployment at equivalent spike size. The HPA typically adds
+2 workers within 60 s of `queue_age_seconds` exceeding 30 s, reaching 4 workers
+within 2 minutes of the spike start.
+
+`webhook_delivery_lag_seconds` should stay below 60 s throughout the spike
+because the additional workers service both queues.
+
+### Failure indicators
+
+| Symptom | Likely cause |
+|---------|-------------|
+| HPA replica count does not increase | Custom-metrics adapter not running or not exposing the metrics |
+| `queue_age_seconds` stays above 30 s after maxReplicas reached | maxReplicas (8) is insufficient for the spike size; consider increasing or throttling the spike |
+| Duplicate jobs in dead-letter queue after scale-down | Worker does not have idempotency controls or terminationGracePeriodSeconds is too short |
+
 ## Running locally
 
 Install k6 (macOS: `brew install k6`; Linux: see [k6 docs](https://k6.io/docs/get-started/installation/)).

@@ -1,0 +1,69 @@
+groups:
+  - name: worker_autoscaling
+    interval: 15s
+    rules:
+      # ── Recording rules: HPA external metrics ────────────────────────────
+      # These recording rules expose the metrics consumed by the worker HPA
+      # (deploy/k8s/worker-hpa.yaml) via the custom-metrics-apiserver adapter.
+      #
+      # queue_age_seconds — age of the oldest unprocessed job in the
+      # payment-processing BullMQ queue.  Derived from the job's creation
+      # timestamp exposed by the backend /metrics endpoint.  The HPA scales
+      # out when this exceeds 30 s (see worker-hpa.yaml).
+      - record: queue_age_seconds
+        expr: >
+          max by (queue) (
+            time() - bullmq_job_created_timestamp_seconds{queue="payment-processing",state="waiting"}
+          )
+        labels:
+          queue: payment-processing
+
+      # webhook_delivery_lag_seconds — age of the oldest pending webhook
+      # delivery attempt in the webhook-delivery BullMQ queue.  The HPA
+      # scales out when this exceeds 60 s.  A larger threshold than
+      # queue_age_seconds reflects the lower priority of webhook fan-out
+      # versus payment processing.
+      - record: webhook_delivery_lag_seconds
+        expr: >
+          max by (queue) (
+            time() - bullmq_job_created_timestamp_seconds{queue="webhook-delivery",state="waiting"}
+          )
+        labels:
+          queue: webhook-delivery
+
+      # ── Alerting rules: backlog and delivery lag ──────────────────────────
+
+      # Warning: payment queue age above HPA scale-out threshold.
+      # If this fires and no additional workers have been scheduled within
+      # 2 minutes, check that the custom-metrics adapter is healthy and that
+      # the HPA is not hitting maxReplicas.
+      - alert: PaymentQueueAgeExceedsHPAThreshold
+        expr: queue_age_seconds{queue="payment-processing"} > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Payment queue backlog exceeds HPA scale-out threshold"
+          description: >
+            The oldest waiting job in the payment-processing queue has been
+            waiting {{ $value | humanizeDuration }} (threshold: 30 s).
+            The worker HPA should be adding replicas.  Verify the
+            custom-metrics adapter is exposing queue_age_seconds and that the
+            worker Deployment has not hit maxReplicas (8).
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/autoscaling.md"
+
+      # Warning: webhook delivery lag above HPA scale-out threshold.
+      - alert: WebhookDeliveryLagExceedsHPAThreshold
+        expr: webhook_delivery_lag_seconds{queue="webhook-delivery"} > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Webhook delivery lag exceeds HPA scale-out threshold"
+          description: >
+            The oldest pending webhook delivery has been waiting
+            {{ $value | humanizeDuration }} (threshold: 60 s).
+            Workers may be saturated by payment jobs.  The worker HPA should
+            be adding replicas.  Verify the custom-metrics adapter is
+            exposing webhook_delivery_lag_seconds.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/autoscaling.md"
