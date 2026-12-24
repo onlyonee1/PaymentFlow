@@ -587,3 +587,52 @@ them as opaque blobs — do not decode, inspect, or construct them.
 *For the complete parameter list with JSON Schema types, see the OpenAPI spec
 at `GET /api/docs.json`. The spec includes the `x-pagination-guide` extension
 on pagination-enabled operations linking back to this document.*
+
+---
+
+## Table Display Preferences
+
+Row density and column visibility are stored per-user in the browser's
+`localStorage`, scoped to each table by its `tableId`. No server round-trip
+is needed to restore preferences between sessions.
+
+### localStorage keys
+
+| Key | Scope | Value |
+|-----|-------|-------|
+| `tableDensity_global` | App-wide fallback | `"compact"` \| `"default"` \| `"comfortable"` |
+| `tableDensity_<tableId>` | Per-table density override | `"compact"` \| `"default"` \| `"comfortable"` |
+| `columnPrefs_<tableId>` | Per-table column preferences | JSON `{ visibleColumns: string[], columnOrder: string[] }` |
+
+`<tableId>` is the string passed as the `tableId` prop to `<DataTable>` (e.g.
+`"payments-table"`, `"students-table"`).
+
+### Density levels
+
+Three row-height presets are available:
+
+| Level | Row height | Best for |
+|-------|-----------|----------|
+| `compact` | 28 px | Power users reviewing large datasets |
+| `default` | 40 px | General use — the factory default |
+| `comfortable` | 52 px | Careful review or accessibility needs |
+
+### Column visibility
+
+Each table maintains an independent list of visible columns and their display
+order. The `useColumnPreferences(tableId, defaultColumns)` hook handles
+reading and writing `columnPrefs_<tableId>`. When a user resets to defaults
+the localStorage entry is removed and all columns revert to their original
+order and visibility.
+
+### Accessibility notes
+
+- Both controls respect the `prefers-reduced-motion` media query: transitions
+  and animations are disabled when the user has requested reduced motion.
+- The column-visibility dropdown uses `role="dialog"` and returns focus to the
+  trigger button when closed, ensuring keyboard-only navigation is not broken.
+- Row heights are expressed in `px` but the surrounding font sizes use `rem`,
+  so the table remains usable at browser zoom levels up to 200 % without
+  horizontal clipping (the scroll wrapper allows horizontal scrolling on
+  overflow rather than clipping content).
+

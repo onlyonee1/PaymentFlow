@@ -1,32 +1,19 @@
 import { useTableDensity, DENSITY_LEVELS } from "../hooks/useTableDensity";
+import ColumnVisibilityControl from "./ColumnVisibilityControl";
 
 /**
- * DataTable — #361, updated for #867 (keyboard table a11y)
+ * DataTable — #361
  *
  * A standardised data table with:
  *   - Three density levels (compact / default / comfortable)
  *   - Column priority system for responsive hiding
  *   - Density toggle toolbar
- *   - Sortable columns: pass `sortKey`, `sortDir`, and `onSort` props to enable
- *     keyboard-navigable sort headers with aria-sort state announcements
  *   - Consistent padding, font size and row height across the platform
  *
  * Column priority system:
  *   1 — Always visible
  *   2 — Hidden at ≤ 768 px (tablet)
  *   3 — Hidden at ≤ 480 px (mobile)
- *
- * Sortable column usage:
- *   <DataTable
- *     sortKey="date"
- *     sortDir="desc"
- *     onSort={(key) => handleSort(key)}
- *     columns={[
- *       { key: "date", header: "Date", sortable: true, priority: 1 },
- *       ...
- *     ]}
- *     ...
- *   />
  *
  * Usage:
  *   <DataTable
@@ -45,20 +32,27 @@ import { useTableDensity, DENSITY_LEVELS } from "../hooks/useTableDensity";
  *     emptyMessage="No records"     // optional
  *   />
  *
- * @param {object}   props
- * @param {string}   [props.tableId]           - Per-table density scope
- * @param {object[]} props.columns             - Column definitions (key, header, priority, style, align, sortable)
- * @param {object[]} props.rows                - Row data array
- * @param {Function} props.renderCell          - (row, column, rowIndex) => ReactNode
- * @param {Function} [props.getRowKey]         - (row, index) => string key (defaults to index)
- * @param {boolean}  [props.showDensityToggle] - Show density switcher above the table
- * @param {string}   [props.caption]           - Accessible table caption (visually hidden by default)
- * @param {boolean}  [props.showCaption]       - Make caption visible
- * @param {string}   [props.emptyMessage]      - Message when rows is empty
- * @param {object}   [props.style]             - Extra style on the wrapper div
- * @param {string}   [props.sortKey]           - Key of the currently sorted column
- * @param {string}   [props.sortDir]           - "asc" | "desc"
- * @param {Function} [props.onSort]            - (columnKey: string) => void — called when a sortable header is activated
+ * @param {object}             props
+ * @param {string}             [props.tableId]            - Per-table density scope
+ * @param {object[]}           props.columns              - Column definitions (key, header, priority, style, align)
+ * @param {object[]}           props.rows                 - Row data array
+ * @param {Function}           props.renderCell           - (row, column, rowIndex) => ReactNode
+ * @param {Function}           [props.getRowKey]          - (row, index) => string key (defaults to index)
+ * @param {boolean}            [props.showDensityToggle]  - Show density switcher above the table
+ * @param {string[]}           [props.columnVisibility]   - Array of visible column keys; hidden columns
+ *                                                          are omitted from both header and body rows.
+ *                                                          When omitted all columns are shown.
+ * @param {boolean}            [props.showColumnToggle]   - Render a ColumnVisibilityControl alongside
+ *                                                          the density toggle toolbar.  Requires the
+ *                                                          caller to manage column state via
+ *                                                          useColumnPreferences and pass onToggleColumn /
+ *                                                          onResetColumns callbacks.
+ * @param {(key:string)=>void} [props.onToggleColumn]     - Called when a column checkbox is toggled
+ * @param {()=>void}           [props.onResetColumns]     - Called when Reset is pressed in the panel
+ * @param {string}             [props.caption]            - Accessible table caption (visually hidden by default)
+ * @param {boolean}            [props.showCaption]        - Make caption visible
+ * @param {string}             [props.emptyMessage]       - Message when rows is empty
+ * @param {object}             [props.style]              - Extra style on the wrapper div
  */
 export default function DataTable({
   tableId,
@@ -67,21 +61,48 @@ export default function DataTable({
   renderCell,
   getRowKey,
   showDensityToggle = false,
+  columnVisibility,
+  showColumnToggle = false,
+  onToggleColumn,
+  onResetColumns,
   caption,
   showCaption = false,
   emptyMessage = "No data available.",
   style,
-  sortKey,
-  sortDir,
-  onSort,
 }) {
   const { density, setDensity, rowHeight, cellPadding, fontSize } = useTableDensity(tableId);
 
+  // Filter columns to only the visible set when columnVisibility is provided.
+  const visibleColumns =
+    columnVisibility != null
+      ? columns.filter((col) => columnVisibility.includes(col.key))
+      : columns;
+
   return (
     <div style={{ ...style }}>
-      {/* Density toggle toolbar */}
-      {showDensityToggle && (
-        <DensityToggle density={density} onSelect={setDensity} />
+      {/* Toolbar: density toggle and/or column visibility control */}
+      {(showDensityToggle || showColumnToggle) && (
+        <div
+          style={{
+            display:        "flex",
+            alignItems:     "center",
+            gap:            "0.5rem",
+            marginBottom:   "0.75rem",
+            flexWrap:       "wrap",
+          }}
+        >
+          {showDensityToggle && (
+            <DensityToggle density={density} onSelect={setDensity} />
+          )}
+          {showColumnToggle && (
+            <ColumnVisibilityControl
+              columns={columns.map((c) => ({ key: c.key, label: c.header }))}
+              visibleColumns={columnVisibility ?? columns.map((c) => c.key)}
+              onToggle={onToggleColumn}
+              onReset={onResetColumns}
+            />
+          )}
+        </div>
       )}
 
       {/* Responsive scroll wrapper */}
@@ -104,60 +125,27 @@ export default function DataTable({
 
           <thead>
             <tr>
-              {columns.map((col) => {
-                const isSortable = col.sortable && onSort;
-                const isCurrentSort = isSortable && sortKey === col.key;
-                // aria-sort value: "ascending" | "descending" | "none"
-                const ariaSortValue = isCurrentSort
-                  ? (sortDir === "asc" ? "ascending" : "descending")
-                  : (isSortable ? "none" : undefined);
-
-                return (
-                  <th
-                    key={col.key}
-                    scope="col"
-                    data-priority={col.priority ?? 1}
-                    aria-sort={ariaSortValue}
-                    style={{
-                      height:      rowHeight,
-                      padding:     cellPadding,
-                      textAlign:   col.align || "left",
-                      fontWeight:  600,
-                      fontSize:    "0.8rem",
-                      color:       "var(--text-muted)",
-                      whiteSpace:  "nowrap",
-                      borderBottom:"1px solid var(--border)",
-                      // Sortable headers get a pointer cursor to signal interactivity
-                      cursor: isSortable ? "pointer" : undefined,
-                      userSelect: isSortable ? "none" : undefined,
-                      ...getResponsiveStyle(col.priority),
-                      ...col.style,
-                    }}
-                    onClick={isSortable ? () => onSort(col.key) : undefined}
-                    onKeyDown={
-                      isSortable
-                        ? (e) => {
-                            // Enter or Space activates the sort (WCAG 2.1 SC 2.1.1)
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              onSort(col.key);
-                            }
-                          }
-                        : undefined
-                    }
-                    tabIndex={isSortable ? 0 : undefined}
-                    role={isSortable ? "columnheader" : undefined}
-                  >
-                    {col.header}
-                    {/* Direction indicator — hidden from AT since aria-sort carries the meaning */}
-                    {isCurrentSort && (
-                      <span aria-hidden="true" style={{ marginLeft: "0.3rem", fontSize: "0.7em" }}>
-                        {sortDir === "asc" ? "↑" : "↓"}
-                      </span>
-                    )}
-                  </th>
-                );
-              })}
+              {visibleColumns.map((col) => (
+                <th
+                  key={col.key}
+                  scope="col"
+                  data-priority={col.priority ?? 1}
+                  style={{
+                    height:      rowHeight,
+                    padding:     cellPadding,
+                    textAlign:   col.align || "left",
+                    fontWeight:  600,
+                    fontSize:    "0.8rem",
+                    color:       "var(--text-muted)",
+                    whiteSpace:  "nowrap",
+                    borderBottom:"1px solid var(--border)",
+                    ...getResponsiveStyle(col.priority),
+                    ...col.style,
+                  }}
+                >
+                  {col.header}
+                </th>
+              ))}
             </tr>
           </thead>
 
@@ -165,7 +153,7 @@ export default function DataTable({
             {rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={columns.length}
+                  colSpan={visibleColumns.length}
                   style={{
                     textAlign: "center",
                     padding: "2.5rem 1rem",
@@ -182,7 +170,7 @@ export default function DataTable({
                   key={getRowKey ? getRowKey(row, rowIndex) : rowIndex}
                   style={{ transition: "background 0.1s ease" }}
                 >
-                  {columns.map((col) => (
+                  {visibleColumns.map((col) => (
                     <td
                       key={col.key}
                       data-priority={col.priority ?? 1}
