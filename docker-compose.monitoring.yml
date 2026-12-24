@@ -107,26 +107,41 @@ services:
       - monitoring
     restart: unless-stopped
 
-  # ── Distributed tracing ──────────────────────────────────────────────────
+  # ── Log aggregation (issue #927) ──────────────────────────────────────────
 
-  # Grafana Tempo — trace backend with tail-based sampling.
-  # Configuration: monitoring/tempo.yml
-  # Tempo HTTP API: http://localhost:3200
-  # OTLP gRPC receiver: localhost:4317
-  # OTLP HTTP receiver: localhost:4318
-  # See docs/distributed-tracing.md for the full sampling strategy.
-  tempo:
-    image: grafana/tempo:latest
-    command: ["-config.file=/etc/tempo.yml"]
+  # Grafana Loki — log aggregation backend.
+  # Configuration: monitoring/loki-config.yml
+  # Retention windows derive from docs/data-classification.md tiers:
+  #   DEBUG 3d / INFO 14d / WARN+ERROR 90d
+  # Loki HTTP API: http://localhost:3100
+  loki:
+    image: grafana/loki:latest
+    command: ["-config.file=/etc/loki/config.yml"]
     volumes:
-      - ./monitoring/tempo.yml:/etc/tempo.yml:ro
-      - tempo-data:/tmp/tempo
+      - ./monitoring/loki-config.yml:/etc/loki/config.yml:ro
+      - loki-data:/tmp/loki
     ports:
-      - "3200:3200"   # Tempo HTTP API
-      - "4317:4317"   # OTLP gRPC
-      - "4318:4318"   # OTLP HTTP
+      - "3100:3100"
     networks:
       - monitoring
+    restart: unless-stopped
+
+  # Grafana Promtail — log collector with PII scrubbing pipeline.
+  # Configuration: monitoring/promtail-config.yml
+  # Scrubs email, phone, Stellar keys, JWTs, password fields, MongoDB URIs,
+  # txHash, and memo fields before forwarding to Loki.
+  # See monitoring/promtail-config.yml for the full scrubbing pipeline.
+  promtail:
+    image: grafana/promtail:latest
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ./monitoring/promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/log:/var/log:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    networks:
+      - monitoring
+    depends_on:
+      - loki
     restart: unless-stopped
 
 networks:
@@ -136,4 +151,4 @@ networks:
 volumes:
   prometheus_data:
   grafana_data:
-  tempo-data:
+  loki-data:

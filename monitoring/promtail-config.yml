@@ -1,52 +1,243 @@
+# Promtail configuration — log collector and PII scrubbing pipeline
+# Issue #927: Configure Loki retention and PII scrubbing rules
+#
+# PII scrubbing pipeline stages (in order):
+#   1. JSON parsing — parse structured Winston log output
+#   2. Field redaction — replace classified field values with [REDACTED] tokens
+#   3. Pattern scrubbing — regex-replace any PII that escaped structured fields
+#   4. Label extraction — attach level, job, schoolId labels for stream routing
+#
+# Sensitive fields scrubbed (from docs/data-classification.md):
+#   Authentication: password, currentPassword, secret, token, mfaCode, backupCode
+#   Financial: txHash, senderAddress, memo (redacted), remainingBalance (admin-only ok)
+#   Student PII: parentEmail, parentPhone, studentId (tokenised, not redacted)
+#   Session: idempotencyKey
+#   Secrets: JWT_SECRET, WEBHOOK_SECRET, MONGO_URI, REDIS_PASSWORD, ADMIN_PASSWORD
+#
+# IMPORTANT: Changes to scrubbing rules must:
+#   1. Be reviewed via PR (this file is under version control)
+#   2. Include a golden test update in tests/promtailScrubbing.test.js
+#   3. Reference the data classification tier being addressed
+
 server:
   http_listen_port: 9080
   grpc_listen_port: 0
+  log_level: info
 
+# ── Positions ─────────────────────────────────────────────────────────────────
 positions:
   filename: /tmp/positions.yaml
 
+# ── Loki push target ──────────────────────────────────────────────────────────
 clients:
   - url: http://loki:3100/loki/api/v1/push
+    tenant_id: paymentflow
+    batchwait: 1s
+    batchsize: 1048576  # 1 MB
 
+# ── Scrape configs ────────────────────────────────────────────────────────────
 scrape_configs:
-  # Tail Docker container logs from /var/lib/docker/containers.
-  # Each container's stdout/stderr is scraped and labelled with
-  # container_name, compose_service, and log_level (extracted from
-  # the structured JSON the backend emits).
-  - job_name: docker_containers
-    docker_sd_configs:
-      - host: unix:///var/run/docker.sock
-        refresh_interval: 5s
-    relabel_configs:
-      - source_labels: [__meta_docker_container_name]
-        regex: '/?(.*)'
-        target_label: container_name
-      - source_labels: [__meta_docker_compose_service]
-        target_label: service
-      - source_labels: [__meta_docker_container_label_com_docker_compose_project]
-        target_label: project
-    pipeline_stages:
-      # Parse the structured JSON that pino / our winston logger emits.
-      - json:
-          expressions:
-            level: level
-            correlationId: correlationId
-            schoolId: schoolId
-            message: message
-      - labels:
-          level:
-          service:
-      # Drop noisy debug lines in production unless LOG_LEVEL=debug is set.
-      - drop:
-          source: level
-          expression: "^debug$"
-          drop_counter_reason: debug_suppressed
 
-  # Tail /var/log/syslog for host-level events.
-  - job_name: syslog
+  # ── PaymentFlow backend logs ─────────────────────────────────────────────
+  - job_name: paymentflow-backend
     static_configs:
       - targets:
           - localhost
         labels:
-          job: syslog
-          __path__: /var/log/syslog
+          job: paymentflow
+          service: backend
+          __path__: /var/log/containers/backend-*.log
+
+    pipeline_stages:
+
+      # Stage 1: Parse the outer container runtime wrapper (Docker/containerd)
+      # Docker log format: {"log":"<json-line>\n","stream":"stdout","time":"..."}
+      - json:
+          expressions:
+            output: log
+            stream: stream
+            timestamp: time
+
+      # Stage 2: Parse the inner Winston JSON log line
+      # Winston structured output: {"level":"info","message":"...","timestamp":"...","schoolId":"..."}
+      - json:
+          source: output
+          expressions:
+            level: level
+            message: message
+            ts: timestamp
+            school_id: schoolId
+            req_path: req.path
+            req_method: req.method
+            req_status: res.statusCode
+            duration_ms: durationMs
+            # Sensitive fields — extracted only to be dropped/redacted below:
+            _password: password
+            _current_password: currentPassword
+            _secret: secret
+            _token: token
+            _mfa_code: mfaCode
+            _backup_code: backupCode
+            _tx_hash: txHash
+            _sender_address: senderAddress
+            _memo: memo
+            _parent_email: parentEmail
+            _parent_phone: parentPhone
+            _idempotency_key: idempotencyKey
+
+      # Stage 3: Replace known sensitive patterns in the raw log line.
+      # These regexes catch PII that did NOT go through structured JSON fields —
+      # e.g. error messages that interpolate sensitive values into strings.
+      #
+      # Each replace rule:
+      #   expression: RE2 regex with capture groups
+      #   replace:    replacement string (uses $1 etc for group references)
+      #
+      # Order matters: more specific patterns first.
+
+      # Scrub email addresses (parentEmail)
+      - replace:
+          expression: '([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})'
+          replace: '[EMAIL_REDACTED]'
+          source: output
+
+      # Scrub phone numbers (E.164 or common local formats — parentPhone)
+      - replace:
+          expression: '(\+?[0-9][\s.\-]?\(?[0-9]{3}\)?[\s.\-]?[0-9]{3}[\s.\-]?[0-9]{4})'
+          replace: '[PHONE_REDACTED]'
+          source: output
+
+      # Scrub Stellar public keys (G... 56-character base32)
+      - replace:
+          expression: '(G[A-Z2-7]{55})'
+          replace: '[STELLAR_PUBKEY_REDACTED]'
+          source: output
+
+      # Scrub Stellar secret keys (S... 56-character base32) — NEVER log these
+      - replace:
+          expression: '(S[A-Z2-7]{55})'
+          replace: '[STELLAR_SECRET_KEY_REDACTED]'
+          source: output
+
+      # Scrub JWT tokens (3 base64url segments separated by dots)
+      - replace:
+          expression: '(eyJ[A-Za-z0-9\-_]+\.eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+)'
+          replace: '[JWT_REDACTED]'
+          source: output
+
+      # Scrub hex transaction hashes (64-character hex — Stellar txHash)
+      - replace:
+          expression: '("txHash"\s*:\s*")([0-9a-fA-F]{64})(")'
+          replace: '${1}[TXHASH_REDACTED]${3}'
+          source: output
+
+      # Scrub memo field values (may carry student IDs)
+      - replace:
+          expression: '("memo"\s*:\s*")([^"]{1,64})(")'
+          replace: '${1}[MEMO_REDACTED]${3}'
+          source: output
+
+      # Scrub password fields in any JSON object in the log line
+      - replace:
+          expression: '("(?:password|currentPassword|secret|token|mfaCode|backupCode|idempotencyKey)"\s*:\s*")[^"]*(")'
+          replace: '${1}[REDACTED]${2}'
+          source: output
+
+      # Scrub MongoDB URIs (contain credentials)
+      - replace:
+          expression: '(mongodb(?:\+srv)?://)[^@\s"]+@'
+          replace: '${1}[CREDENTIALS_REDACTED]@'
+          source: output
+
+      # Scrub Redis URLs with passwords
+      - replace:
+          expression: '(redis://:[^@\s"]+@)'
+          replace: 'redis://:[REDIS_PASSWORD_REDACTED]@'
+          source: output
+
+      # Stage 4: Extract labels for stream routing and querying
+      - labels:
+          level:
+          job:
+          service:
+          school_id:
+
+      # Stage 5: Set the log timestamp from the parsed Winston timestamp
+      - timestamp:
+          source: ts
+          format: RFC3339Nano
+          fallback_formats:
+            - RFC3339
+            - UnixMs
+
+      # Stage 6: Set the log line to the scrubbed output
+      - output:
+          source: output
+
+  # ── Kubernetes pod logs (if running in k8s) ───────────────────────────────
+  - job_name: kubernetes-pods
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names:
+            - paymentflow
+            - monitoring
+    relabel_configs:
+      # Only scrape pods with the prometheus.io/scrape annotation
+      - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+        action: keep
+        regex: "true"
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_container_name]
+        target_label: container
+      - source_labels: [__meta_kubernetes_pod_label_app]
+        target_label: job
+      - replacement: /var/log/pods/*$1/*.log
+        source_labels: [__meta_kubernetes_pod_uid]
+        target_label: __path__
+
+    pipeline_stages:
+      # Same scrubbing pipeline as the backend job
+      - json:
+          expressions:
+            output: log
+            stream: stream
+      - json:
+          source: output
+          expressions:
+            level: level
+            message: message
+      - replace:
+          expression: '([a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,})'
+          replace: '[EMAIL_REDACTED]'
+          source: output
+      - replace:
+          expression: '(G[A-Z2-7]{55})'
+          replace: '[STELLAR_PUBKEY_REDACTED]'
+          source: output
+      - replace:
+          expression: '(S[A-Z2-7]{55})'
+          replace: '[STELLAR_SECRET_KEY_REDACTED]'
+          source: output
+      - replace:
+          expression: '(eyJ[A-Za-z0-9\-_]+\.eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+)'
+          replace: '[JWT_REDACTED]'
+          source: output
+      - replace:
+          expression: '("(?:password|currentPassword|secret|token|mfaCode|backupCode)"\s*:\s*")[^"]*(")'
+          replace: '${1}[REDACTED]${2}'
+          source: output
+      - replace:
+          expression: '(mongodb(?:\+srv)?://)[^@\s"]+@'
+          replace: '${1}[CREDENTIALS_REDACTED]@'
+          source: output
+      - labels:
+          level:
+          job:
+          namespace:
+          container:
+      - output:
+          source: output

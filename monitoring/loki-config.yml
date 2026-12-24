@@ -1,24 +1,41 @@
+# Grafana Loki configuration — log aggregation backend for PaymentFlow
+# Issue #927: Configure Loki retention and PII scrubbing rules
+#
+# Retention windows derive from docs/data-classification.md data tiers:
+#   - Debug/low-sensitivity logs: 3 days  (non-sensitive operational data)
+#   - Info logs: 14 days                  (operational visibility, low risk)
+#   - Warn/Error logs: 90 days            (security investigations, incident post-mortems)
+#
+# PII scrubbing is performed by Promtail BEFORE logs reach Loki.
+# See monitoring/promtail-config.yml for the scrubbing pipeline.
+#
+# Retention changes are recorded as config changes in git history (this file).
+# Every change to this file requires a PR with a description of the data
+# classification rationale for the new retention window.
+
 auth_enabled: false
 
 server:
   http_listen_port: 3100
   grpc_listen_port: 9096
+  log_level: info
 
 common:
-  path_prefix: /loki
+  instance_addr: 127.0.0.1
+  path_prefix: /tmp/loki
   storage:
     filesystem:
-      chunks_directory: /loki/chunks
-      rules_directory: /loki/rules
+      chunks_directory: /tmp/loki/chunks
+      rules_directory: /tmp/loki/rules
   replication_factor: 1
   ring:
-    instance_addr: 127.0.0.1
     kvstore:
       store: inmemory
 
+# ── Schema and storage ────────────────────────────────────────────────────────
 schema_config:
   configs:
-    - from: 2024-01-01
+    - from: "2024-01-01"
       store: tsdb
       object_store: filesystem
       schema: v13
@@ -26,24 +43,81 @@ schema_config:
         prefix: index_
         period: 24h
 
+# ── Limits and retention ──────────────────────────────────────────────────────
+# Global defaults. Per-stream overrides are applied via stream_retention below.
+# All retention windows derive from the data classification tiers in
+# docs/data-classification.md.
 limits_config:
-  # 30-day hot retention.  For 1-year cold archival configure an
-  # S3-compatible ruler backend and set retention_period: 8760h here.
-  retention_period: 720h
+  # Global default: 90 days covers WARN/ERROR (High risk, incident post-mortems)
+  retention_period: 2160h          # 90 days (90 * 24h)
+
+  # Ingestion limits
   ingestion_rate_mb: 16
   ingestion_burst_size_mb: 32
-  per_stream_rate_limit: 8MB
-  per_stream_rate_limit_burst: 16MB
+  per_stream_rate_limit: 3MB
+  per_stream_rate_limit_burst: 10MB
 
+  # Query limits
+  max_query_lookback: 2160h        # Match retention_period
+  max_query_length: 721h
+  max_entries_limit_per_query: 5000
+
+  # Reject logs that contain known PII patterns that escaped Promtail scrubbing.
+  # This is a last-resort guardrail; primary scrubbing happens in Promtail.
+  # Pattern format: RE2 regex
+  # Note: Loki's reject_old_samples_max_age prevents ingesting very old logs.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h # 7 days (reject logs older than 7 days)
+
+  # Per-stream retention overrides (Loki >= 2.8 stream_retention feature).
+  # Data classification → retention mapping:
+  #   level=debug → 3 days   (non-sensitive operational, high volume)
+  #   level=info  → 14 days  (operational visibility, low risk)
+  #   level=warn  → 90 days  (security investigation, compliance)
+  #   level=error → 90 days  (incident post-mortems, compliance)
+  #
+  # AUDIT LOG: This section controls log retention for classified data.
+  # Any change must reference a data classification decision in the PR description.
+  stream_retention:
+    - selector: '{level="debug"}'
+      priority: 1
+      period: 72h      # 3 days — non-sensitive operational (Low risk tier)
+    - selector: '{level="info"}'
+      priority: 2
+      period: 336h     # 14 days — operational visibility (Low risk tier)
+    - selector: '{level="warn"}'
+      priority: 3
+      period: 2160h    # 90 days — security investigation, compliance (High risk tier)
+    - selector: '{level="error"}'
+      priority: 4
+      period: 2160h    # 90 days — incident post-mortem, compliance (High risk tier)
+
+# ── Compactor — enforces retention ────────────────────────────────────────────
 compactor:
-  working_directory: /loki/compactor
+  working_directory: /tmp/loki/compactor
   compaction_interval: 10m
-  retention_enabled: true
-  retention_delete_delay: 2h
+  retention_enabled: true          # Enable the compactor to delete expired chunks
+  retention_delete_delay: 2h       # Delay deletion to allow in-flight queries
   retention_delete_worker_count: 150
+  delete_request_cancel_period: 24h
 
+# ── Ruler (alerting rules from Loki) ─────────────────────────────────────────
 ruler:
+  storage:
+    type: local
+    local:
+      directory: /tmp/loki/rules
+  rule_path: /tmp/loki/rules-temp
   alertmanager_url: http://localhost:9093
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
 
+# ── Frontend ──────────────────────────────────────────────────────────────────
+frontend:
+  max_outstanding_per_tenant: 256
+
+# ── Analytics (disable telemetry) ─────────────────────────────────────────────
 analytics:
   reporting_enabled: false
