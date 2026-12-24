@@ -18,6 +18,12 @@ rule_files:
   - "alerts/dead_letter_queue.yml"
   - "alerts/leader_election.yml"
   - "alerts/slo.yml"
+  - "alerts/admin-alerts.yml"
+  - "alerts/heap_usage.yml"
+  - "alerts/log_shipping.yml"
+  - "alerts/payment_processing_latency.yml"
+  - "alerts/payment_reconciliation.yml"
+  - "alerts/resource_limits.yml"
 
 scrape_configs:
   - job_name: stellaredupay

@@ -13,6 +13,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Transaction processing queue backlog sustained for 5+ minutes"
           description: >

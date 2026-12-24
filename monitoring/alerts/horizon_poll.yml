@@ -13,6 +13,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          owner: blockchain
         annotations:
           summary: "A school is repeatedly deferred by the Horizon poll budget"
           description: >
@@ -32,6 +33,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          owner: blockchain
         annotations:
           summary: "Horizon is returning 429s even with poll budgeting active"
           description: >
@@ -51,6 +53,7 @@ groups:
         for: 30m
         labels:
           severity: critical
+          owner: blockchain
         annotations:
           summary: "Horizon poll budget has collapsed to its floor"
           description: >
@@ -69,6 +72,7 @@ groups:
         for: 1h
         labels:
           severity: warning
+          owner: blockchain
         annotations:
           summary: "Horizon poll budget saturated for an hour"
           description: >

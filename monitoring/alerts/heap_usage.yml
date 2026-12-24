@@ -12,6 +12,7 @@ groups:
         for: 10m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Node.js heap usage above 85%"
           description: >

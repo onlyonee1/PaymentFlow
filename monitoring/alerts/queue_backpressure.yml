@@ -17,6 +17,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Payment processor queue at backpressure high-water mark"
           description: >
@@ -36,6 +37,7 @@ groups:
         for: 2m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Payment processor queue is full — payments are being rejected"
           description: >

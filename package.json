@@ -14,7 +14,8 @@
     "seed": "node scripts/seed-test-data.js",
     "check-version-drift": "node scripts/check-version-drift.js",
     "bundle-budget": "node scripts/bundle-budget.js",
-    "check:deps": "npm audit --audit-level=high"
+    "check:deps": "npm audit --audit-level=high",
+    "lint:alerts": "node scripts/lint-alert-rules.js"
   },
   "devDependencies": {
     "@babel/core": "^8.1.3",

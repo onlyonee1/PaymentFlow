@@ -11,6 +11,7 @@ groups:
         for: 2m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Price feed {{ $labels.provider }} is stale (> 5 min)"
           description: >
@@ -30,6 +31,7 @@ groups:
         for: 15m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Price feed {{ $labels.provider }} cache exhausted — fiat display degraded"
           description: >
@@ -49,6 +51,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "No successful price feed fetch from {{ $labels.provider }} in 10 min"
           description: >

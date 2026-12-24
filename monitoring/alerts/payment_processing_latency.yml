@@ -12,6 +12,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: payments
         annotations:
           summary: "Payment processing p95 latency above 10s"
           description: >

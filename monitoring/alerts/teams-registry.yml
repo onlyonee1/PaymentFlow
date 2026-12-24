@@ -1,0 +1,11 @@
+# Valid owner values for alert rule labels.
+# Every alert rule must set labels.owner to one of these values.
+# To add a team: append an entry here and update docs/observability-dashboards-alert-ownership.md.
+teams:
+  - api
+  - payments
+  - finance
+  - integrations
+  - blockchain
+  - database
+  - security

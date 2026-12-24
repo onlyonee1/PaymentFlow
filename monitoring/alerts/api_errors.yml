@@ -17,6 +17,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Elevated HTTP 5xx rate on the API"
           description: >
@@ -41,6 +42,7 @@ groups:
         for: 5m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Critical HTTP 5xx rate on the API — payment processing likely impacted"
           description: >

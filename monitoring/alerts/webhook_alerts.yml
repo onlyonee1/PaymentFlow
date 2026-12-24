@@ -25,6 +25,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "High webhook delivery failure rate"
           description: >
@@ -39,6 +40,7 @@ groups:
         for: 0m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Webhook dead-letter queue growing for school {{ $labels.schoolId }}"
           description: >
@@ -54,6 +56,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Webhook delivery p95 latency is high"
           description: >
@@ -70,6 +73,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Webhook retry queue has a stale delivery"
           description: >
@@ -78,6 +82,7 @@ groups:
             Check that the webhook retry scheduler is running and that no lease is
             stuck in 'processing' state (recoverStuckLeases threshold is
             WEBHOOK_LEASE_TIMEOUT_MS, default 30 s).
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
 
       # Alert when 4xx permanent errors are spiking.
       # Unlike 5xx transient errors, 4xx responses are NOT retried — each one
@@ -90,6 +95,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Webhook 4xx permanent errors are spiking"
           description: >
@@ -98,3 +104,4 @@ groups:
             failed delivery is silently dropped. Check endpoint authentication,
             payload schema, and URL configuration.
             Current rate: {{ printf "%.3f" $value }} req/s.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"

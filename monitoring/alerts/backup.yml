@@ -16,6 +16,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: database
         annotations:
           summary: "No successful backup in the last 26 hours"
           description: >
@@ -35,6 +36,7 @@ groups:
         for: 5m
         labels:
           severity: critical
+          owner: database
         annotations:
           summary: "No successful backup in the last 48 hours — immediate action required"
           description: >
@@ -55,6 +57,7 @@ groups:
         for: 26h
         labels:
           severity: warning
+          owner: database
         annotations:
           summary: "No backup heartbeat received since process start"
           description: >
@@ -77,6 +80,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: database
         annotations:
           summary: "Backup restore CI test has not succeeded in over 8 days"
           description: >
@@ -98,6 +102,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: database
         annotations:
           summary: "Backup restore has not been verified in over 8 days"
           description: >

@@ -13,6 +13,7 @@ groups:
         for: 10m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "API p95 latency above 1s"
           description: >
@@ -33,6 +34,7 @@ groups:
         for: 10m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "API p99 latency critically high"
           description: >

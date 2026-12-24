@@ -12,6 +12,7 @@ groups:
         for: 1m
         labels:
           severity: critical
+          owner: database
         annotations:
           summary: "MongoDB is not connected"
           description: >
@@ -32,6 +33,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: database
         annotations:
           summary: "MongoDB connection errors are occurring"
           description: >

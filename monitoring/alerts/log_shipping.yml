@@ -13,6 +13,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Fluent Bit input has stalled — logs may be lost"
           description: >
@@ -20,6 +21,7 @@ groups:
             Check that Fluent Bit DaemonSet pods are running on all nodes
             (kubectl -n logging get pods -o wide) and that /var/log/containers
             is reachable from the pod.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#log-shipping"
 
       # ── Fluent Bit output errors ───────────────────────────────────────────
       # fluentbit_output_errors_total rising means records are being dropped
@@ -30,6 +32,7 @@ groups:
         for: 5m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Fluent Bit is dropping records — Loki output errors"
           description: >
@@ -37,6 +40,7 @@ groups:
             (output error rate: {{ $value | printf \"%.2f\" }}/s).
             Verify Loki connectivity and credentials in the fluent-bit-secrets
             Secret. Check `kubectl -n logging logs -l app=fluent-bit`.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#log-shipping"
 
       # ── Repeated ERROR logs from the payment backend ──────────────────────
       # Uses Loki's log-count metric exposed via the Loki metrics ruler, or
@@ -55,6 +59,7 @@ groups:
         for: 3m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Repeated ERROR log lines from PaymentFlow backend"
           description: >
@@ -62,6 +67,7 @@ groups:
             from the PaymentFlow backend (rate: {{ $value | printf \"%.2f\" }}/s).
             Query Loki for details:
               {job="paymentflow", level="error"} | json | line_format "{{.msg}}"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#log-shipping"
 
       # ── Auth failure spike ─────────────────────────────────────────────────
       # Auth failures are logged at WARN by the auth middleware. A spike
@@ -72,12 +78,14 @@ groups:
         for: 2m
         labels:
           severity: warning
+          owner: api
         annotations:
           summary: "Elevated WARN log rate — possible auth failure spike"
           description: >
             WARN-level log rate exceeds 10 records/s for 2 minutes.
             Check Loki for auth failure patterns:
               {job="paymentflow", level="warn"} | json | msg =~ "(?i)auth|unauthori[sz]ed|forbidden"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#log-shipping"
 
       # ── Payment processing errors ──────────────────────────────────────────
       # Payment-specific errors are enriched with `schoolId` and `studentId`
@@ -89,6 +97,7 @@ groups:
         for: 5m
         labels:
           severity: critical
+          owner: api
         annotations:
           summary: "Sustained payment processing errors in logs"
           description: >
@@ -98,3 +107,4 @@ groups:
             Query Loki:
               {job="paymentflow", level="error"} | json
                 | msg =~ "(?i)payment|transaction|stellar|horizon"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#log-shipping"

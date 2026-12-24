@@ -19,6 +19,7 @@ groups:
         for: 15m
         labels:
           severity: warning
+          owner: payments
         annotations:
           summary: "Payment limit {{ $labels.code }} rejecting payments for {{ $labels.school_id }}"
           description: >
@@ -44,6 +45,7 @@ groups:
         for: 15m
         labels:
           severity: critical
+          owner: payments
         annotations:
           summary: "Payment limits are blocking most payments for {{ $labels.school_id }}"
           description: >
