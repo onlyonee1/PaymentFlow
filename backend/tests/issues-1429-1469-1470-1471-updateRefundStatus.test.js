@@ -42,6 +42,10 @@ jest.mock('../src/models/outboxModel', () => ({
   create: (...args) => mockOutboxCreate(...args),
 }));
 
+jest.mock('../src/models/outboxSequenceModel', () => ({
+  nextOutboxSeq: jest.fn().mockResolvedValue(1),
+}));
+
 // ── Distributed lock mock ────────────────────────────────────────────────────
 
 const mockLockAcquire = jest.fn();

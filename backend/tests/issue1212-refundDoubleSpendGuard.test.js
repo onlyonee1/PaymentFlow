@@ -38,8 +38,9 @@ jest.mock('../src/models/outboxModel', () => ({
   create: (...args) => mockOutboxCreate(...args),
 }));
 
-// ── Distributed lock mock ────────────────────────────────────────────────────
-// We need fine-grained control over the lock to simulate contention scenarios.
+jest.mock('../src/models/outboxSequenceModel', () => ({
+  nextOutboxSeq: jest.fn().mockResolvedValue(1),
+}));
 
 const mockLockAcquire = jest.fn();
 const mockLockRelease = jest.fn().mockResolvedValue(true);

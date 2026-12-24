@@ -33,6 +33,13 @@ jest.mock('../src/models/outboxModel', () => ({
   create: (...args) => mockOutboxCreate(...args),
 }));
 
+// nextOutboxSeq assigns monotonic per-aggregate sequence numbers — mock it
+// so tests don't need a live MongoDB connection.
+const mockNextOutboxSeq = jest.fn().mockResolvedValue(1);
+jest.mock('../src/models/outboxSequenceModel', () => ({
+  nextOutboxSeq: (...args) => mockNextOutboxSeq(...args),
+}));
+
 const paymentEvents = require('../src/events/paymentEvents');
 
 beforeEach(() => {
@@ -54,6 +61,9 @@ function freshService() {
   }));
   jest.mock('../src/models/outboxModel', () => ({
     create: (...args) => mockOutboxCreate(...args),
+  }));
+  jest.mock('../src/models/outboxSequenceModel', () => ({
+    nextOutboxSeq: (...args) => mockNextOutboxSeq(...args),
   }));
   return require('../src/services/transactionService');
 }

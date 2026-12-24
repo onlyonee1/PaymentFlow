@@ -130,16 +130,19 @@ async function dispatchOutboxEvents() {
           continue;
         }
 
-        const results = await paymentEvents.asyncEmit(event.eventType, event.payload);
+    // If any listener failed (rejected), treat the whole dispatch as failed so
+    // the event gets retried or dead-lettered rather than being permanently
+    // marked processed with unprocessed side-effects.
+    const rejected = results.filter((r) => r.status === 'rejected');
+    if (rejected.length > 0) {
+      const messages = rejected.map((r) => r.reason?.message || String(r.reason));
+      throw new Error(`Listener(s) rejected: ${messages.join('; ')}`);
+    }
 
-        // If any listener failed (rejected), treat the whole dispatch as
-        // failed so the event gets retried or dead-lettered rather than
-        // being permanently marked processed with unprocessed side-effects.
-        const rejected = results.filter((r) => r.status === 'rejected');
-        if (rejected.length > 0) {
-          const messages = rejected.map((r) => r.reason?.message || String(r.reason));
-          throw new Error(`Listener(s) rejected: ${messages.join('; ')}`);
-        }
+    await Outbox.findByIdAndUpdate(event._id, {
+      processed: true,
+      processedAt: new Date(),
+    });
 
         await Outbox.findByIdAndUpdate(event._id, {
           processed: true,
@@ -165,9 +168,68 @@ async function dispatchOutboxEvents() {
       }
     }
 
-    if (batch.length > 0) {
-      logger.debug('Dispatched outbox events', { count: batch.length });
+    await Outbox.findByIdAndUpdate(event._id, {
+      retryCount,
+      lastError: err.message,
+    });
+
+    // Will be retried on the next tick — do not advance past this event.
+    return false;
+  }
+}
+
+/**
+ * Fetch a batch of pending outbox events and dispatch them in per-aggregate
+ * sequence order.
+ *
+ * Ordering guarantee:
+ *   For each aggregate, events are sorted ascending by aggregateSeq. If event
+ *   N fails and is queued for retry, dispatch stops for that aggregate in this
+ *   tick — event N+1 is not dispatched until N is either processed or
+ *   dead-lettered. Aggregates are independent of each other and are processed
+ *   concurrently within a tick.
+ *
+ * Gap tolerance for consumers:
+ *   A dead-lettered event leaves a gap in the sequence. Consumers must
+ *   deduplicate by eventId rather than relying on contiguous delivery.
+ */
+async function dispatchOutboxEvents() {
+  try {
+    // Fetch a broad batch sorted by aggregateId then aggregateSeq so related
+    // events arrive pre-grouped. createdAt is a secondary sort for events that
+    // pre-date the aggregateSeq field (aggregateSeq = 0 / undefined).
+    const batch = await Outbox
+      .find({ processed: false, deadLettered: { $ne: true } })
+      .limit(BATCH_SIZE)
+      .sort({ aggregateId: 1, aggregateSeq: 1, createdAt: 1 });
+
+    if (batch.length === 0) return;
+
+    // Group events by aggregateId. Within each group they are already sorted
+    // by aggregateSeq (ascending) thanks to the sort above.
+    const groups = new Map();
+    for (const event of batch) {
+      const key = event.aggregateId;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
     }
+
+    // Dispatch each aggregate group concurrently, but within each group
+    // process events strictly in sequence: stop as soon as one is retried.
+    await Promise.all(
+      Array.from(groups.values()).map(async (events) => {
+        for (const event of events) {
+          const done = await _dispatchOne(event);
+          if (!done) {
+            // This event will be retried on the next tick. Do not dispatch
+            // subsequent events for this aggregate out of order.
+            break;
+          }
+        }
+      })
+    );
+
+    logger.debug('Dispatched outbox events', { count: batch.length });
   } catch (err) {
     logger.error('Outbox dispatch error', { error: err.message });
   }

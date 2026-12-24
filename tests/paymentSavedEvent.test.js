@@ -21,6 +21,9 @@ jest.mock('../backend/src/models/schoolModel', () => ({ findOne: jest.fn() }));
 jest.mock('../backend/src/models/studentModel');
 // savePayment persists a transactional outbox event instead of emitting directly.
 jest.mock('../backend/src/models/outboxModel', () => ({ create: jest.fn().mockResolvedValue({}) }));
+jest.mock('../backend/src/models/outboxSequenceModel', () => ({
+  nextOutboxSeq: jest.fn().mockResolvedValue(1),
+}));
 jest.mock('../backend/src/services/webhookService', () => ({
   notifyPaymentConfirmed: jest.fn(),
   // #865 — the subscriber tries multi-endpoint dispatch first, then falls back

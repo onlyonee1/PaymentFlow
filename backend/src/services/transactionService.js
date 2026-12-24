@@ -5,6 +5,7 @@ const { setTraceAttributes } = require("../tracing/spans");
 const Payment = require("../models/paymentModel");
 const { Stroops } = require("../utils/stroops");
 const Outbox = require("../models/outboxModel");
+const { nextOutboxSeq } = require("../models/outboxSequenceModel");
 const { generateReferenceCode } = require("../utils/generateReferenceCode");
 const logger = require("../utils/logger").child("TransactionService");
 const paymentEvents = require("../events/paymentEvents");
@@ -51,6 +52,7 @@ async function savePayment(data, options = {}) {
       eventType: "payment.saved",
       aggregateId: payment.txHash,
       aggregateType: "payment",
+      aggregateSeq,
       payload: payment.toObject(),
     });
     await outboxEvent.save(session ? { session } : {});
