@@ -20,4 +20,16 @@ Optimistic updates are limited to reversible, non-financial metadata where the p
 3. On failure, restore the snapshot without overwriting unrelated or financial fields and show an accessible error with the failure reason.
 4. On success, reconcile with server data.
 
+Implementation note (#862): every optimistic mutation in the dashboard and
+notification center goes through the shared `useOptimisticAction` hook
+(`frontend/src/hooks/useOptimisticAction.js`) together with the reconciliation
+helpers in `frontend/src/utils/optimisticReconcile.js`. The hook captures the
+snapshot before the optimistic apply, restores it on rejection, surfaces the
+failure reason, and hands the server response to the caller so success paths
+merge the entity the server returned rather than the local echo. Mutations that
+this policy disallows — fee-adjustment rule changes and dispute status
+transitions — are server-confirmed: the fee-adjustments table and dispute cards
+reconcile only server-returned entities and are never updated from optimistic
+state.
+
 The student profile edit follows this policy in the dashboard. It uses the existing API client and local React state because React Query is not a project dependency. Financial and status mutations remain server-confirmed.

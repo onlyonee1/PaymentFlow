@@ -4,11 +4,10 @@ import { updateStudent } from "../services/api";
 import PaymentPlanForm from "./PaymentPlanForm";
 import { stripHtml } from "../utils/sanitizeInput";
 import { getErrorMessage } from "../utils/errorMessages";
-import { useFormValidation } from "../hooks/useFormValidation";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function StudentForm({ student, onClose, onSave }) {
+export default function StudentForm({ student, onClose, onSave, onMutate, onOptimisticUpdate, onRollback }) {
   const { t } = useTranslation();
   const [formData, setFormData] = useState({
     name: "",
@@ -16,23 +15,14 @@ export default function StudentForm({ student, onClose, onSave }) {
     parentEmail: "",
     parentPhone: "",
     reminderOptOut: false,
+    paymentConfirmationOptOut: false,
+    disputeUpdateOptOut: false,
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-
-  // Shared validation timing policy (#967): validate on blur, revalidate on
-  // input after first error, validate all on submit.
-  const {
-    fieldErrors,
-    isSubmitDisabled,
-    handleBlur,
-    handleChange: handleValidationChange,
-    handleSubmit: makeSubmitHandler,
-    errorSummaryRef,
-    firstErrorRef,
-    reset: resetValidation,
-  } = useFormValidation();
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [touchedFields, setTouchedFields] = useState({});
 
   useEffect(() => {
     if (student) {
@@ -41,64 +31,118 @@ export default function StudentForm({ student, onClose, onSave }) {
         class: student.class || "",
         parentEmail: student.parentEmail || "",
         parentPhone: student.parentPhone || "",
-        reminderOptOut: student.reminderOptOut || false,
+        reminderOptOut: Boolean(student.reminderOptOut),
+        paymentConfirmationOptOut: Boolean(student.paymentConfirmationOptOut),
+        disputeUpdateOptOut: Boolean(student.disputeUpdateOptOut),
       });
     }
   }, [student]);
 
-  // Per-field validators used by the shared timing policy.
-  const validateName = (v) =>
-    !v || !v.trim() ? t("studentForm.nameRequired") : null;
-  const validateEmail = (v) =>
-    v && v.trim() && !EMAIL_RE.test(v.trim()) ? t("studentForm.parentEmailInvalid") : null;
-
-  function validateAll() {
-    return {
-      name:        validateName(formData.name),
-      parentEmail: validateEmail(formData.parentEmail),
-    };
+  function validateField(name, value) {
+    if (name === "name") {
+      if (!value || !value.trim()) return t("studentForm.nameRequired");
+    }
+    if (name === "parentEmail") {
+      if (value && value.trim() && !EMAIL_RE.test(value.trim())) {
+        return t("studentForm.parentEmailInvalid");
+      }
+    }
+    return null;
   }
 
-  const handleSubmit = makeSubmitHandler(validateAll, async () => {
+  function validate() {
+    const errs = {};
+    const nameErr = validateField("name", formData.name);
+    if (nameErr) errs.name = nameErr;
+    const emailErr = validateField("parentEmail", formData.parentEmail);
+    if (emailErr) errs.parentEmail = emailErr;
+    return errs;
+  }
+
+  function handleBlur(e) {
+    const { name, value } = e.target;
+    if (name === "reminderOptOut") return;
+    setTouchedFields(prev => ({ ...prev, [name]: true }));
+    const err = validateField(name, value);
+    setFieldErrors(prev => ({
+      ...prev,
+      [name]: err || undefined,
+    }));
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
     setError("");
     setSuccess("");
+
+    const validationErrors = validate();
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
+      // Mark all validated fields as touched so errors show
+      setTouchedFields(prev => ({ ...prev, name: true, parentEmail: true }));
+      return;
+    }
+    setFieldErrors({});
     setLoading(true);
+
     try {
-      await updateStudent(student.studentId, formData);
+      const updates = { ...formData };
+      for (const field of ["reminderOptOut", "paymentConfirmationOptOut", "disputeUpdateOptOut"]) {
+        if (updates[field] === Boolean(student[field])) delete updates[field];
+      }
+      if (onMutate) {
+        // Preferred path (#862): the parent runs the mutation through the
+        // shared optimistic helper, which snapshots prior values, applies the
+        // safe subset, rolls back on failure, and reconciles the server
+        // entity on success.
+        await onMutate(student.studentId, updates);
+      } else {
+        // Legacy callers: apply the optimistic update, then confirm.
+        onOptimisticUpdate?.(student.studentId, updates);
+        await updateStudent(student.studentId, updates);
+      }
       setSuccess(t("studentForm.updateSuccess"));
-      resetValidation();
       setTimeout(() => {
         if (onSave) onSave();
         if (onClose) onClose();
       }, 1000);
     } catch (err) {
       const data = err.response?.data;
-      setError(getErrorMessage(data?.code, data?.error) || t("studentForm.updateFailed"));
+      const message = err.response?.status === 412
+        ? t("studentForm.stale", { defaultValue: "Someone else changed this — please refresh" })
+        : getErrorMessage(data?.code, data?.error) || t("studentForm.updateFailed");
+      setError(message);
+      if (!onMutate) onRollback?.(message);
     } finally {
       setLoading(false);
     }
-  });
+  }
 
-  // Text fields get HTML tags stripped as the user types — defense-in-depth
-  // against stored XSS via student name/class (issue #1391), on top of the
-  // backend's own sanitization/escaping.
   const TEXT_FIELDS = new Set(["name", "class"]);
 
   function handleChange(e) {
     const { name, value, type, checked } = e.target;
     let nextValue = type === "checkbox" ? checked : value;
     if (TEXT_FIELDS.has(name)) nextValue = stripHtml(nextValue);
-    setFormData(prev => ({ ...prev, [name]: nextValue }));
-
-    // Revalidate on input if the field already has an error (#967).
-    const validator = name === "name" ? validateName : name === "parentEmail" ? validateEmail : null;
-    if (validator) handleValidationChange(name, nextValue, validator);
+    setFormData(prev => ({
+      ...prev,
+      [name]: nextValue,
+    }));
+    // If this field already has an error, re-validate immediately so error
+    // clears as soon as the value becomes valid.
+    if (fieldErrors[name] !== undefined) {
+      const err = validateField(name, nextValue);
+      setFieldErrors(prev => ({
+        ...prev,
+        [name]: err || undefined,
+      }));
+    }
   }
 
-  function handleFieldBlur(e) {
-    const { name, value } = e.target;
-    const validator = name === "name" ? validateName : name === "parentEmail" ? validateEmail : null;
-    if (validator) handleBlur(name, value, validator);
+  function fieldBorderColor(name) {
+    if (fieldErrors[name]) return "#f87171";
+    if (touchedFields[name] && !fieldErrors[name] && formData[name]) return "#22c55e";
+    return "var(--border)";
   }
 
   if (!student) return null;
@@ -139,30 +183,6 @@ export default function StudentForm({ student, onClose, onSave }) {
             fontSize: "0.875rem",
           }}>
             {error}
-          </div>
-        )}
-
-        {/* Error summary (#967): announces count and focuses first invalid field */}
-        {Object.values(fieldErrors).some(Boolean) && (
-          <div
-            ref={errorSummaryRef}
-            role="alert"
-            tabIndex={-1}
-            aria-live="assertive"
-            style={{
-              background: "#fef2f2",
-              border: "1px solid #fca5a5",
-              borderRadius: "6px",
-              padding: "0.75rem 1rem",
-              color: "#991b1b",
-              marginBottom: "1rem",
-              fontSize: "0.875rem",
-            }}
-          >
-            {t("studentForm.errorSummary", {
-              count: Object.values(fieldErrors).filter(Boolean).length,
-              defaultValue: `Please fix ${Object.values(fieldErrors).filter(Boolean).length} error(s) before saving.`,
-            })}
           </div>
         )}
 
@@ -209,7 +229,7 @@ export default function StudentForm({ student, onClose, onSave }) {
           </div>
 
           <div style={{ marginBottom: "1.25rem" }}>
-            <label style={{
+            <label htmlFor="sf-name" style={{
               display: "block",
               fontSize: "0.875rem",
               fontWeight: 600,
@@ -218,32 +238,46 @@ export default function StudentForm({ student, onClose, onSave }) {
             }}>
               {t("studentForm.name")}
             </label>
-            <input
-              ref={fieldErrors.name ? firstErrorRef : null}
-              type="text"
-              name="name"
-              value={formData.name}
-              onChange={handleChange}
-              onBlur={handleFieldBlur}
-              aria-invalid={!!fieldErrors.name}
-              aria-describedby={fieldErrors.name ? "err-name" : undefined}
-              style={{
-                width: "100%",
-                padding: "0.75rem",
-                border: `1px solid ${fieldErrors.name ? "#f87171" : "var(--border)"}`,
-                borderRadius: "6px",
-                background: "var(--bg)",
-                color: "var(--text)",
-                boxSizing: "border-box",
-              }}
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                id="sf-name"
+                type="text"
+                name="name"
+                value={formData.name}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                aria-invalid={!!fieldErrors.name}
+                aria-describedby={fieldErrors.name ? "sf-name-error" : undefined}
+                style={{
+                  width: "100%",
+                  padding: "0.75rem",
+                  paddingRight: touchedFields.name && !fieldErrors.name && formData.name ? "2.25rem" : "0.75rem",
+                  border: `1px solid ${fieldBorderColor("name")}`,
+                  borderRadius: "6px",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  boxSizing: "border-box",
+                }}
+              />
+              {touchedFields.name && !fieldErrors.name && formData.name && (
+                <span
+                  aria-hidden="true"
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                >✓</span>
+              )}
+            </div>
             {fieldErrors.name && (
-              <span id="err-name" role="alert" style={{ color: "#dc2626", fontSize: "0.78rem" }}>{fieldErrors.name}</span>
+              <span
+                id="sf-name-error"
+                role="alert"
+                aria-live="polite"
+                style={{ color: "#dc2626", fontSize: "0.78rem" }}
+              >{fieldErrors.name}</span>
             )}
           </div>
 
           <div style={{ marginBottom: "1.25rem" }}>
-            <label style={{
+            <label htmlFor="sf-class" style={{
               display: "block",
               fontSize: "0.875rem",
               fontWeight: 600,
@@ -252,25 +286,35 @@ export default function StudentForm({ student, onClose, onSave }) {
             }}>
                {t("studentForm.className")}
             </label>
-            <input
-              type="text"
-              name="class"
-              value={formData.class}
-              onChange={handleChange}
-              style={{
-                width: "100%",
-                padding: "0.75rem",
-                border: "1px solid var(--border)",
-                borderRadius: "6px",
-                background: "var(--bg)",
-                color: "var(--text)",
-                boxSizing: "border-box",
-              }}
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                id="sf-class"
+                type="text"
+                name="class"
+                value={formData.class}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                style={{
+                  width: "100%",
+                  padding: "0.75rem",
+                  border: `1px solid ${fieldBorderColor("class")}`,
+                  borderRadius: "6px",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  boxSizing: "border-box",
+                }}
+              />
+              {touchedFields.class && !fieldErrors.class && formData.class && (
+                <span
+                  aria-hidden="true"
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                >✓</span>
+              )}
+            </div>
           </div>
 
           <div style={{ marginBottom: "1.25rem" }}>
-            <label style={{
+            <label htmlFor="sf-parentEmail" style={{
               display: "block",
               fontSize: "0.875rem",
               fontWeight: 600,
@@ -279,32 +323,46 @@ export default function StudentForm({ student, onClose, onSave }) {
             }}>
               {t("studentForm.parentEmail")}
             </label>
-            <input
-              ref={!fieldErrors.name && fieldErrors.parentEmail ? firstErrorRef : null}
-              type="email"
-              name="parentEmail"
-              value={formData.parentEmail}
-              onChange={handleChange}
-              onBlur={handleFieldBlur}
-              aria-invalid={!!fieldErrors.parentEmail}
-              aria-describedby={fieldErrors.parentEmail ? "err-parentEmail" : undefined}
-              style={{
-                width: "100%",
-                padding: "0.75rem",
-                border: `1px solid ${fieldErrors.parentEmail ? "#f87171" : "var(--border)"}`,
-                borderRadius: "6px",
-                background: "var(--bg)",
-                color: "var(--text)",
-                boxSizing: "border-box",
-              }}
-            />
+            <div style={{ position: "relative" }}>
+              <input
+                id="sf-parentEmail"
+                type="email"
+                name="parentEmail"
+                value={formData.parentEmail}
+                onChange={handleChange}
+                onBlur={handleBlur}
+                aria-invalid={!!fieldErrors.parentEmail}
+                aria-describedby={fieldErrors.parentEmail ? "sf-parentEmail-error" : undefined}
+                style={{
+                  width: "100%",
+                  padding: "0.75rem",
+                  paddingRight: touchedFields.parentEmail && !fieldErrors.parentEmail && formData.parentEmail ? "2.25rem" : "0.75rem",
+                  border: `1px solid ${fieldBorderColor("parentEmail")}`,
+                  borderRadius: "6px",
+                  background: "var(--bg)",
+                  color: "var(--text)",
+                  boxSizing: "border-box",
+                }}
+              />
+              {touchedFields.parentEmail && !fieldErrors.parentEmail && formData.parentEmail && (
+                <span
+                  aria-hidden="true"
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                >✓</span>
+              )}
+            </div>
             {fieldErrors.parentEmail && (
-              <span id="err-parentEmail" role="alert" style={{ color: "#dc2626", fontSize: "0.78rem" }}>{fieldErrors.parentEmail}</span>
+              <span
+                id="sf-parentEmail-error"
+                role="alert"
+                aria-live="polite"
+                style={{ color: "#dc2626", fontSize: "0.78rem" }}
+              >{fieldErrors.parentEmail}</span>
             )}
           </div>
 
           <div style={{ marginBottom: "1.25rem" }}>
-            <label style={{
+            <label htmlFor="sf-parentPhone" style={{
               display: "block",
               fontSize: "0.875rem",
               fontWeight: 600,
@@ -314,14 +372,16 @@ export default function StudentForm({ student, onClose, onSave }) {
               {t("studentForm.parentPhone")}
             </label>
             <input
+              id="sf-parentPhone"
               type="tel"
               name="parentPhone"
               value={formData.parentPhone}
               onChange={handleChange}
+              onBlur={handleBlur}
               style={{
                 width: "100%",
                 padding: "0.75rem",
-                border: "1px solid var(--border)",
+                border: `1px solid ${fieldBorderColor("parentPhone")}`,
                 borderRadius: "6px",
                 background: "var(--bg)",
                 color: "var(--text)",
@@ -371,6 +431,18 @@ export default function StudentForm({ student, onClose, onSave }) {
             </label>
           </div>
 
+          <fieldset style={{ marginBottom: "1rem" }}>
+            <legend>Email preferences</legend>
+            <label style={{ display: "block" }}>
+              <input type="checkbox" name="paymentConfirmationOptOut" checked={formData.paymentConfirmationOptOut} onChange={handleChange} />
+              Disable payment confirmation emails
+            </label>
+            <label style={{ display: "block" }}>
+              <input type="checkbox" name="disputeUpdateOptOut" checked={formData.disputeUpdateOptOut} onChange={handleChange} />
+              Disable dispute update emails
+            </label>
+          </fieldset>
+
           <PaymentPlanForm
             student={student}
             onClose={onClose}
@@ -401,17 +473,16 @@ export default function StudentForm({ student, onClose, onSave }) {
             </button>
             <button
               type="submit"
-              disabled={loading || isSubmitDisabled}
-              title={isSubmitDisabled ? t("studentForm.fixErrorsBeforeSaving", "Fix the errors above before saving") : undefined}
+              disabled={loading}
               style={{
                 padding: "0.75rem 1.5rem",
                 border: "none",
                 borderRadius: "6px",
                 background: "var(--accent)",
                 color: "white",
-                cursor: (loading || isSubmitDisabled) ? "default" : "pointer",
+                cursor: loading ? "default" : "pointer",
                 fontSize: "0.9rem",
-                opacity: (loading || isSubmitDisabled) ? 0.6 : 1,
+                opacity: loading ? 0.6 : 1,
               }}
             >
               {loading ? t("actions.savingEllipsis") : t("studentForm.saveChanges")}

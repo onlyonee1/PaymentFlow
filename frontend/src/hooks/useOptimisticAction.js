@@ -40,6 +40,11 @@
  *     { id: rule.id, isActive: !rule.isActive },   // optimistic value
  *     () => updateFeeAdjustmentRule(rule.id, { isActive: !rule.isActive }, schoolId)
  *   );
+ * Policy note (#862): financial mutations (fee amounts, balances, refunds,
+ * payment-plan installments) and status transitions (payment/refund/dispute
+ * state) are never optimistic — they stay server-confirmed. Only reversible,
+ * non-financial metadata (student profile fields, notification read state)
+ * uses this hook.
  */
 import { useCallback, useReducer, useRef } from 'react';
 
@@ -72,8 +77,12 @@ function reducer(state, action) {
  *   Called when the server rejects — undo the optimistic local state.
  * @param {Function} [opts.onFulfilled]       (optimisticValue, serverResult) => void
  *   Optional: called when the server confirms.  Use to sync the local state
- *   with any server-returned data (e.g. updated timestamps).
- * @param {Function} [opts.getSnapshot]       () => any
+ *   with the SERVER-RETURNED entity (see utils/optimisticReconcile.js) —
+ *   never with the optimistic echo itself.
+ * @param {Function} [opts.onError]           (error) => void
+ *   Optional: called with the rejection so callers can surface an accessible
+ *   failure message next to (or as part of) the rollback.
+ * @param {Function} opts.getSnapshot]       () => any
  *   Optional: called before onOptimisticApply to capture a snapshot of current
  *   state for rollback.  If omitted, prevSnapshot in onRollback will be undefined.
  */
@@ -81,6 +90,7 @@ export function useOptimisticAction({
   onOptimisticApply,
   onRollback,
   onFulfilled,
+  onError,
   getSnapshot,
 } = {}) {
   const [state, dispatch] = useReducer(reducer, INITIAL);
@@ -89,6 +99,10 @@ export function useOptimisticAction({
   const snapshotRef = useRef(undefined);
   // Holds the optimistic value so onRollback can receive it even after dispatch.
   const optimisticValueRef = useRef(undefined);
+  // Holds the in-flight execution so a second trigger while one mutation is
+  // pending cannot capture a *post-optimistic* snapshot and thereby destroy
+  // the rollback state of the first mutation (#862).
+  const inFlightRef = useRef(null);
 
   /**
    * Trigger an optimistic update.
@@ -98,27 +112,37 @@ export function useOptimisticAction({
    * @returns {Promise<any>}  Resolves with the server result; rejects on error.
    */
   const execute = useCallback(async (optimisticValue, serverAction) => {
-    // Capture snapshot before mutating local state.
-    snapshotRef.current = getSnapshot?.();
-    optimisticValueRef.current = optimisticValue;
+    if (inFlightRef.current) return inFlightRef.current;
 
-    // 1. Apply optimistic local state immediately.
-    onOptimisticApply?.(optimisticValue);
-    dispatch({ type: 'PENDING', payload: optimisticValue });
+    const run = (async () => {
+      // Capture snapshot before mutating local state.
+      snapshotRef.current = getSnapshot?.();
+      optimisticValueRef.current = optimisticValue;
 
-    try {
-      // 2. Call the server.
-      const result = await serverAction();
-      dispatch({ type: 'FULFILLED' });
-      onFulfilled?.(optimisticValue, result);
-      return result;
-    } catch (err) {
-      // 3. Server rejected — roll back local state.
-      dispatch({ type: 'REJECTED', payload: err });
-      onRollback?.(optimisticValueRef.current, snapshotRef.current);
-      throw err;
-    }
-  }, [onOptimisticApply, onRollback, onFulfilled, getSnapshot]);
+      // 1. Apply optimistic local state immediately.
+      onOptimisticApply?.(optimisticValue);
+      dispatch({ type: 'PENDING', payload: optimisticValue });
+
+      try {
+        // 2. Call the server.
+        const result = await serverAction();
+        dispatch({ type: 'FULFILLED' });
+        onFulfilled?.(optimisticValueRef.current, result);
+        return result;
+      } catch (err) {
+        // 3. Server rejected — surface the failure and roll back local state.
+        dispatch({ type: 'REJECTED', payload: err });
+        onError?.(err);
+        onRollback?.(optimisticValueRef.current, snapshotRef.current);
+        throw err;
+      } finally {
+        if (inFlightRef.current === run) inFlightRef.current = null;
+      }
+    })();
+
+    inFlightRef.current = run;
+    return run;
+  }, [onOptimisticApply, onRollback, onFulfilled, onError, getSnapshot]);
 
   const reset = useCallback(() => {
     dispatch({ type: 'RESET' });

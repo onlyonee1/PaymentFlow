@@ -12,11 +12,10 @@ import RequireAdmin from "../components/RequireAdmin";
 import EmptyState from "../components/EmptyState";
 import AccessiblePagination from "../components/AccessiblePagination";
 import DisputeStatusTracker from "../components/DisputeStatusTracker";
-import ConfirmDialog from "../components/ConfirmDialog";
 import { useTranslation } from "react-i18next";
 import TimestampDisplay, { DISPLAY_MODE } from "../components/TimestampDisplay";
 import { useAdminAuthContext } from "../hooks/AdminAuthContext";
-import { WidgetErrorBoundary } from "../components/ErrorBoundary";
+import { mergeServerEntity, pickServerEntity } from "../utils/optimisticReconcile";
 
 const STATUS_META = {
   open:         { cls: "badge-success", labelKey: "status.dispute.open" },
@@ -40,29 +39,26 @@ function StatusBadge({ status }) {
   );
 }
 
-export function ResolveForm({ dispute, onResolved }) {
+function ResolveForm({ dispute, onResolved }) {
   const { t } = useTranslation();
   const [note, setNote]         = useState("");
   const [status, setStatus]     = useState("resolved");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]       = useState(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!note.trim()) { setError(t("disputes.resolutionNoteRequired")); return; }
     setError(null);
-    setConfirmOpen(true);
-  }
-
-  async function handleConfirmResolution() {
     setSubmitting(true);
     try {
+      // Dispute status transitions stay server-confirmed (#862,
+      // docs/optimistic-update-policy.md): the card never switches to the new
+      // status from a local echo. The whole axios response is handed back so
+      // the page can reconcile the dispute entity the server returned.
       const res = await resolveDispute(dispute._id, { resolutionNote: note.trim(), status });
-      setConfirmOpen(false);
-      onResolved(res.data);
+      onResolved(res);
     } catch (err) {
-      setConfirmOpen(false);
       setError(getErrorMessage(err.response?.data?.code, err.response?.data?.error) || t("disputes.failedToResolve"));
     } finally {
       setSubmitting(false);
@@ -136,32 +132,8 @@ export function ResolveForm({ dispute, onResolved }) {
         disabled={submitting}
         className="btn btn-primary"
       >
-        {submitting ? t("disputes.saving") : t("disputes.reviewResolution")}
+        {submitting ? t("disputes.saving") : t("disputes.saveResolution")}
       </button>
-      {confirmOpen && (
-        <ConfirmDialog
-          open={confirmOpen}
-          tier={status === "under_review" ? "LOW" : "HIGH"}
-          title={t("disputes.confirmResolutionTitle")}
-          description={t("disputes.confirmResolutionDescription", {
-            studentId: dispute.studentId,
-            txHash: `${dispute.txHash?.slice(0, 12) || "—"}…`,
-            status: t(`status.dispute.${status}`),
-          })}
-          confirmPhrase={
-            status === "resolved"
-              ? t("disputes.confirmResolvedPhrase")
-              : status === "rejected"
-                ? t("disputes.confirmRejectedPhrase")
-                : undefined
-          }
-          confirmLabel={t("disputes.confirmResolution", { status: t(`status.dispute.${status}`) })}
-          cancelLabel={t("actions.cancel")}
-          onConfirm={handleConfirmResolution}
-          onCancel={() => setConfirmOpen(false)}
-          loading={submitting}
-        />
-      )}
     </form>
   );
 }
@@ -292,8 +264,16 @@ function DisputesContent() {
     setPage(1);
   }
 
-  function handleResolved(updated) {
-    setDisputes(prev => prev.map(d => d._id === updated._id ? updated : d));
+  function handleResolved(response) {
+    // Success path (#862): reconcile the dispute entity the SERVER returned.
+    // When the payload carries no usable entity, re-fetch the page instead of
+    // writing a locally composed echo into the list.
+    const serverDispute = pickServerEntity(response);
+    if (serverDispute && serverDispute._id) {
+      setDisputes(prev => mergeServerEntity(prev, serverDispute));
+    } else {
+      fetchDisputes(page);
+    }
     setExpanded(null);
   }
 
@@ -372,11 +352,6 @@ function DisputesContent() {
         )}
 
         {/* List */}
-        <WidgetErrorBoundary
-          label="Dispute Queue"
-          widgetId="dispute-queue"
-          routeSegment="disputes"
-        >
         {loading ? (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
             {Array.from({ length: 4 }).map((_, i) => (
@@ -443,7 +418,6 @@ function DisputesContent() {
             )}
           </div>
         )}
-        </WidgetErrorBoundary>
       </div>
     </>
   );

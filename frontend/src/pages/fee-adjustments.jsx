@@ -13,8 +13,8 @@ import { IconAlertTriangle, IconCheck } from "../components/Icons";
 import PageHero from "../components/PageHero";
 import EmptyState from "../components/EmptyState";
 import { useAdminAuthContext } from "../hooks/AdminAuthContext";
-import { useOptimisticAction } from "../hooks/useOptimisticAction";
 import { useAbortController } from "../hooks/useAbortController";
+import { mergeServerEntity, pickServerEntity } from "../utils/optimisticReconcile";
 
 const RULE_TYPES = [
   { value: "discount_percentage", labelKey: "feeAdjustments.ruleTypeDiscountPct" },
@@ -96,24 +96,12 @@ export default function FeeAdjustments() {
   // Issue #254 — abort in-flight fee-adjustment requests when the component unmounts.
   const { signal } = useAbortController();
 
-  // Optimistic update for rule edits (Issue #8).
-  // Editing a rule is reversible (we can roll back the table row) and
-  // idempotent (re-submitting the same payload has the same effect).
-  // Non-reversible actions (deactivate/delete) do NOT use this hook —
-  // they go through the confirmation modal and remain server-confirmed.
-  const optimisticEdit = useOptimisticAction({
-    getSnapshot: () => [...rules],
-    onOptimisticApply: ({ id, payload }) => {
-      setRules(prev => prev.map(r => r._id === id ? { ...r, ...payload } : r));
-    },
-    onRollback: (_, snapshot) => {
-      if (snapshot) setRules(snapshot);
-    },
-    onFulfilled: () => {
-      // Reload from server to sync any server-computed fields (updatedAt etc).
-      load();
-    },
-  });
+  // Mutation policy (#862, docs/optimistic-update-policy.md): fee-adjustment
+  // rules change the amounts charged to students, so they are financial
+  // mutations. They stay SERVER-CONFIRMED — the table is never updated from a
+  // local echo. A successful edit reconciles the rule entity the server
+  // returned; a failed edit leaves the table untouched and surfaces the error
+  // in the form, so no stale optimistic state can survive a rejection.
 
   const load = useCallback(() => {
     if (!schoolId) return; // Don't load until we have the authenticated school context
@@ -190,22 +178,20 @@ export default function FeeAdjustments() {
     setSaving(true);
     try {
       if (editId) {
-        // Reversible, idempotent edit — apply optimistically so the table
-        // updates immediately, then roll back if the server rejects (Issue #8).
-        await optimisticEdit.execute(
-          { id: editId, payload },
-          () => updateFeeAdjustmentRule(editId, payload, schoolId)
-        );
+        // Server-confirmed edit (#862): reconcile the rule the server returned
+        // instead of trusting the locally composed payload, then refresh so
+        // server-computed fields (updatedAt, affected counts) stay in sync.
+        const res = await updateFeeAdjustmentRule(editId, payload, schoolId);
+        const serverRule = pickServerEntity(res);
+        if (serverRule) setRules(prev => mergeServerEntity(prev, serverRule));
       } else {
         await createFeeAdjustmentRule(payload, schoolId);
-        // A new rule is not an edit, so reload unconditionally.
-        load();
       }
+      // Reload in both paths: creates append a rule the server canonicalises.
+      load();
       setFormSuccess(true);
       setTimeout(() => setFormSuccess(false), 3000);
       cancelEdit();
-      // Note: for edits, onFulfilled in optimisticEdit triggers load().
-      // For creates, load() was already called above.
     } catch (err) {
       setFormError(
         getErrorMessage(err.response?.data?.code, err.response?.data?.error) || t("feeAdjustments.saveFailed")

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useAdminAuthContext } from '../hooks/AdminAuthContext';
+import { useOptimisticAction } from '../hooks/useOptimisticAction';
 import { DISPLAY_MODE, formatTimestamp } from '../utils/dateTime';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
@@ -121,6 +122,9 @@ export default function NotificationCenter() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  // Surfaced failure for read-state mutations (#862): rolled-back optimistic
+  // state is announced with an actionable retry affordance.
+  const [syncError, setSyncError] = useState(null);
 
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
@@ -277,43 +281,93 @@ export default function NotificationCenter() {
     return () => document.removeEventListener('mousedown', onClick);
   }, [open, closePanel]);
 
-  // ── Mark as read (Optimistic) ─────────────────────────────────────────────
+  // ── Mark as read (optimistic via shared helper) ───────────────────────────
+  // Read-state is reversible, non-financial metadata, so it qualifies for an
+  // optimistic update. It now goes through useOptimisticAction (#862): prior
+  // read flags and the unread count are snapshotted, a rejection restores the
+  // snapshot and surfaces the failure with a retry, and success reconciles
+  // the unread count the server reports.
+
+  const lastReadActionRef = useRef(null);
+
+  function applyReadRequest(url, init) {
+    return fetch(url, { credentials: 'include', ...init }).then((res) => {
+      if (!res.ok) throw new Error(`Server error ${res.status}`);
+      return res;
+    });
+  }
+
+  const optimisticRead = useOptimisticAction({
+    getSnapshot: () => ({
+      readFlags: notifications.map((n) => ({ _id: String(n._id), read: Boolean(n.read) })),
+      unreadCount,
+    }),
+    onOptimisticApply: ({ ids, all }) => {
+      setNotifications((prev) => prev.map((n) =>
+        (all || ids.includes(String(n._id))) ? { ...n, read: true } : n
+      ));
+      setUnreadCount((c) => (all ? 0 : Math.max(0, c - ids.length)));
+    },
+    onRollback: (_value, snapshot) => {
+      if (snapshot) {
+        const prior = new Map(snapshot.readFlags.map((entry) => [entry._id, entry.read]));
+        setNotifications((prev) => prev.map((n) => (
+          prior.has(String(n._id)) ? { ...n, read: prior.get(String(n._id)) } : n
+        )));
+        setUnreadCount(snapshot.unreadCount);
+      }
+    },
+    onError: () => {
+      setSyncError('Could not mark notifications as read — previous state restored.');
+    },
+    onFulfilled: () => {
+      setSyncError(null);
+      // Reconcile with server truth rather than the local optimistic echo.
+      fetchUnreadCount();
+    },
+  });
+
+  function runReadAction({ ids, all, requests }) {
+    lastReadActionRef.current = { ids, all, requests };
+    return optimisticRead.execute(
+      { ids, all },
+      async () => {
+        for (const [url, init] of requests) await applyReadRequest(url, init);
+      }
+    ).catch(() => {
+      // Failure is surfaced via syncError with the rollback already applied.
+    });
+  }
 
   const markRead = useCallback(async (ids) => {
-    // Instant optimistic update
-    setNotifications((prev) =>
-      prev.map((n) => ids.includes(String(n._id)) ? { ...n, read: true } : n)
-    );
-    setUnreadCount((c) => Math.max(0, c - ids.length));
-
-    try {
-      if (ids.length === 1) {
-        await fetch(`${API_URL}/notifications/${ids[0]}/read`, {
+    await runReadAction({
+      ids,
+      all: false,
+      requests: [
+        [`${API_URL}/notifications/read`, {
           method: 'PATCH',
-          credentials: 'include',
-        }).catch(() => {});
-      }
-      await fetch(`${API_URL}/notifications/read`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notificationIds: ids }),
-      });
-    } catch { /* non-fatal */ }
-  }, []);
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notificationIds: ids }),
+        }],
+      ],
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markAllRead = useCallback(async () => {
-    // Instant optimistic update
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    setUnreadCount(0);
+    await runReadAction({
+      ids: [],
+      all: true,
+      requests: [
+        [`${API_URL}/notifications/read-all`, { method: 'POST' }],
+      ],
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-    try {
-      await fetch(`${API_URL}/notifications/read-all`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-    } catch { /* non-fatal */ }
-  }, []);
+  function retryMarkRead() {
+    const last = lastReadActionRef.current;
+    if (!last) return;
+    runReadAction(last);
+  }
 
   // ── Navigate via deep-link ───────────────────────────────────────────────
 
@@ -613,6 +667,27 @@ export default function NotificationCenter() {
               </button>
             </div>
           </div>
+
+          {/* Rolled-back read-state failure with an actionable retry (#862) */}
+          {syncError && (
+            <div
+              className="nc-error"
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '0.5rem',
+                flexWrap: 'wrap',
+                textAlign: 'left',
+              }}
+            >
+              <span>{syncError}</span>
+              <button className="nc-btn" onClick={retryMarkRead} style={{ color: '#f87171' }}>
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Live region for status updates */}
           <div aria-live="polite" aria-atomic="true" className="sr-only" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
