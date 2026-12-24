@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## 1.0.0 (2026-11-27)
+## 1.0.0 (2026-12-24)
 
 ### Features
 
@@ -232,6 +232,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * Admin retry-queue ([648d66d](https://github.com/onlyonee1/PaymentFlow/commit/648d66d7f093f6885fc0e797275a45039fd956a9))
 * async transaction processing queue via BullMQ ([5602db4](https://github.com/onlyonee1/PaymentFlow/commit/5602db45248824280005375e87c7468bfc067864))
 * audit and optimise database indexes for payment query patterns ([#287](https://github.com/onlyonee1/PaymentFlow/issues/287)) ([79ca76b](https://github.com/onlyonee1/PaymentFlow/commit/79ca76bf4595c08eeecc623add6d256619de546d))
+* **auth:** escalate distinct refresh token replays per account ([b430ae5](https://github.com/onlyonee1/PaymentFlow/commit/b430ae5a1d1baa290f4e99673042f6c6e5a27cf9))
 * **auth:** implement JWT refresh token rotation and silent re-authentication ([#614](https://github.com/onlyonee1/PaymentFlow/issues/614)) ([28e2b50](https://github.com/onlyonee1/PaymentFlow/commit/28e2b5016ed49ddcb197aac8f87c52a6137463d2))
 * **auth:** implement JWT-based admin auth layer — closes [#63](https://github.com/onlyonee1/PaymentFlow/issues/63) ([274ac32](https://github.com/onlyonee1/PaymentFlow/commit/274ac320622f703b8206586beaf93cf970b53f50))
 * **auth:** silent access-token refresh with single-flight replay ([7798aca](https://github.com/onlyonee1/PaymentFlow/commit/7798aca9a53e60e3c8df2be8468dc34f4ff74c40))
@@ -374,6 +375,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * professional UI redesign, dark mode, cleanup unused files ([1b2e111](https://github.com/onlyonee1/PaymentFlow/commit/1b2e111e6d78b99cc75bcb2567d421f9a4617a8c))
 * Prometheus metrics and Grafana dashboards for production observability ([#672](https://github.com/onlyonee1/PaymentFlow/issues/672)) ([153a751](https://github.com/onlyonee1/PaymentFlow/commit/153a75197bc3408c4b7a03107da7d48ef7e95e06))
 * PUT /api/fees/:className with cascadeToStudents — closes [#454](https://github.com/onlyonee1/PaymentFlow/issues/454) ([e02b207](https://github.com/onlyonee1/PaymentFlow/commit/e02b207d384d8191f34b1baf0ce22827661f64b4))
+* **rate-limit:** expose auth and read outage modes with warnings and metrics ([498f9c8](https://github.com/onlyonee1/PaymentFlow/commit/498f9c855f5f9186fa773649774684a5a5d5fb27))
 * real-time dashboard payment status updates via SSE stream (closes [#599](https://github.com/onlyonee1/PaymentFlow/issues/599)) ([d75efe3](https://github.com/onlyonee1/PaymentFlow/commit/d75efe313a3f3828bbee2b4e7ea0e43358c17691))
 * redesign mobile navigation with bottom nav, FAB, and 44pt touch targets ([69720ca](https://github.com/onlyonee1/PaymentFlow/commit/69720ca56d00b44e6b1abc3e5b5f37524d1753ed)), closes [#351](https://github.com/onlyonee1/PaymentFlow/issues/351)
 * refresh token theft detection and revocation semantics ([e869e99](https://github.com/onlyonee1/PaymentFlow/commit/e869e99c547f76c9bf958061a9bf693740001702))
@@ -604,7 +606,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * **ci:** fix missing imports, test mocks, and assertion regressions from upstream merge ([bc2e5de](https://github.com/onlyonee1/PaymentFlow/commit/bc2e5dec8aa6ab5dfaf7a40c76780d1ac554ab9a))
 * **ci:** fix test mocks, MongoMemoryServer, and assertion regressions ([dab938a](https://github.com/onlyonee1/PaymentFlow/commit/dab938a8feffd35d6efa620a95626bc96c303332)), closes [#374](https://github.com/onlyonee1/PaymentFlow/issues/374)
 * **ci:** fix USDC asset validation and fee structure mock for 7A class ([f682333](https://github.com/onlyonee1/PaymentFlow/commit/f682333a84d20c1a7a56671625313ff282cb6572))
+* **ci:** resolve Trivy scanner using the v0.28.0 commit ([f67864c](https://github.com/onlyonee1/PaymentFlow/commit/f67864ce96a0c2857b158005fdc99dc6110e9eb0))
+* **ci:** resolve Trivy scanner using the v0.28.0 commit ([8482d8c](https://github.com/onlyonee1/PaymentFlow/commit/8482d8c1f8893594431c4b5b520583e5ab670073))
 * **ci:** restore Node.js 24 action runtime and fix restore-keys format ([ab47988](https://github.com/onlyonee1/PaymentFlow/commit/ab4798804e2986d17626cab636a259378c4f73a7))
+* **ci:** synchronize backend lockfile with declared dependencies ([1a515a6](https://github.com/onlyonee1/PaymentFlow/commit/1a515a6bf3eb5c36342741b4981ac654d8c151f3))
+* **ci:** synchronize backend lockfile with declared dependencies ([3ecf823](https://github.com/onlyonee1/PaymentFlow/commit/3ecf823fa994eedf912b2a76df48a0fb903223bb))
+* **ci:** synchronize existing Husky dependency with root lockfile ([3dcf668](https://github.com/onlyonee1/PaymentFlow/commit/3dcf668c2392c37f34b3b56136c436bc5eb7a5e6))
 * classify Horizon errors inside withStellarRetry, not per call site ([2a4814b](https://github.com/onlyonee1/PaymentFlow/commit/2a4814b2cf4ab9d3fab956530f68ed50c493cea9)), closes [#1269](https://github.com/onlyonee1/PaymentFlow/issues/1269)
 * close mobile menu on route change (back/forward nav) ([826eea8](https://github.com/onlyonee1/PaymentFlow/commit/826eea8c5c5c9877138fd36ca4d48dd6bc5a1938))
 * close mobile menu on route change (back/forward nav) ([05fc1b0](https://github.com/onlyonee1/PaymentFlow/commit/05fc1b0def86f7fcba6356a3073bede7cfce27e9))
