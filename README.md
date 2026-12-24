@@ -905,3 +905,12 @@ MIT — see [LICENSE](LICENSE).
 ---
 
 **Built with Stellar blockchain technology**
+
+---
+
+## On-Chain Escrow
+
+PaymentFlow includes a Soroban-based escrow component for schools that require proof-of-receipt before releasing funds. See:
+
+- [`docs/soroban-escrow-requirements.md`](docs/soroban-escrow-requirements.md) — escrow states, timeouts, participant claims, and traceability matrix
+- [`docs/on-chain-payment-settlement.md`](docs/on-chain-payment-settlement.md) — settlement flow narrative and traceability matrix
