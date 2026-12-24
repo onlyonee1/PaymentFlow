@@ -1,8 +1,5 @@
 /**
  * French locale.
- * Keys mirror the English catalog exactly (enforced by scripts/check-i18n-keys.js).
- * Recently added keys still carry the English fallback text and are pending
- * translation — see docs/i18n-key-coverage.md.
  */
 const fr = {
   "app": {
@@ -12,6 +9,7 @@ const fr = {
     "payFees": "Payer les frais",
     "dashboard": "Tableau de bord",
     "reports": "Rapports",
+    "analytics": "Analyses",
     "fees": "Frais",
     "feeRules": "Règles de frais",
     "auditLogs": "Journaux d'audit",
@@ -29,10 +27,7 @@ const fr = {
     "adminSection": "Admin",
     "retention": "Rétention des données",
     "bottomNavAria": "Navigation inférieure",
-    "fabRecordPayment": "Enregistrer un paiement",
-    "analytics": "Analyses",
-    "bottomTabBar": "Bottom navigation",
-    "students": "Students"
+    "fabRecordPayment": "Enregistrer un paiement"
   },
   "actions": {
     "save": "Enregistrer",
@@ -69,8 +64,7 @@ const fr = {
     "prev": "Précédent",
     "next": "Suivant",
     "delete": "Supprimer",
-    "back": "Retour",
-    "never": "Never"
+    "back": "Retour"
   },
   "pagination": {
     "label": "Pagination",
@@ -213,8 +207,7 @@ const fr = {
     "NO_PAYMENT_OPERATIONS": "Aucune opération de paiement n'a été trouvée dans cette transaction.",
     "DEDUP_ERROR": "Une requête en double a été détectée.",
     "NETWORK_ERROR": "Une erreur réseau est survenue. Veuillez vérifier votre connexion.",
-    "UNKNOWN": "Une erreur inattendue est survenue. Veuillez réessayer.",
-    "MAX_RETRIES_EXCEEDED_LABEL": "Max retries reached"
+    "UNKNOWN": "Une erreur inattendue est survenue. Veuillez réessayer."
   },
   "payFees": {
     "howItWorksTitle": "Comment ça marche",
@@ -278,14 +271,7 @@ const fr = {
     "colAmount": "Montant",
     "colStatus": "Statut",
     "txCount": "{{count}} transactions",
-    "txRowAria": "Transaction {{hash}}",
-    "rateChanged": "Amount changed from {{from}} to {{to}} due to a rate update",
-    "rateExpired": "Rate expired",
-    "rateExpiring": "Rate expiring soon — complete payment now",
-    "rateLocked": "Rate locked for {{time}}",
-    "rateRefresh": "Refresh and get the latest rate",
-    "rateRefreshFailed": "Could not refresh the rate. Try again.",
-    "rateRefreshing": "Refreshing rate…"
+    "txRowAria": "Transaction {{hash}}"
   },
   "verifyPayment": {
     "title": "Vérifier un paiement",
@@ -331,8 +317,7 @@ const fr = {
     "setStatus": "Définir le statut",
     "all": "Tous",
     "clearFilters": "Effacer les filtres",
-    "resolutionNotePrefix": "Note de résolution :",
-    "total": "Total"
+    "resolutionNotePrefix": "Note de résolution :"
   },
   "disputeForm": {
     "title": "Soumettre un litige",
@@ -347,16 +332,7 @@ const fr = {
     "nameLabel": "Votre nom",
     "reasonLabel": "Raison",
     "submitting": "Envoi…",
-    "submitDispute": "Soumettre le litige",
-    "attachmentLabel": "Attachment Label",
-    "fileInvalidType": "File Invalid Type",
-    "fileTooLarge": "File Too Large",
-    "notesLabel": "Notes Label",
-    "notesPlaceholder": "Notes Placeholder",
-    "notesTooLong": "Notes Too Long",
-    "reasonDropdownLabel": "Reason Dropdown Label",
-    "reasonPlaceholder": "Reason Placeholder",
-    "selectReason": "Select Reason"
+    "submitDispute": "Soumettre le litige"
   },
   "refunds": {
     "title": "Gestion des remboursements",
@@ -385,9 +361,7 @@ const fr = {
     "filterAll": "Tous",
     "pageOf": "Page {{page}} sur {{total}}",
     "emptyStatusDesc": "Aucun remboursement ne correspond aux filtres sélectionnés",
-    "clearFilter": "Effacer les filtres",
-    "approveConfirmDesc": "Approve Confirm Desc",
-    "awaitingApproval": "Awaiting Approval"
+    "clearFilter": "Effacer les filtres"
   },
   "auditLogs": {
     "eyebrow": "Conformité",
@@ -495,8 +469,7 @@ const fr = {
     "colSuccessRate": "Taux de réussite",
     "colLastFailure": "Dernier échec",
     "noDeliveries": "Aucune livraison",
-    "neverFailed": "Jamais échoué",
-    "deliveryHistory": "Delivery History"
+    "neverFailed": "Jamais échoué"
   },
   "mfa": {
     "eyebrow": "Sécurité",
@@ -641,11 +614,32 @@ const fr = {
     "dailyBreakdown": "Ventilation quotidienne",
     "days": "{{count}} jours",
     "noPaymentsInPeriod": "Aucun paiement sur cette période",
-    "emptyDescription": "Aucun paiement ne correspond à ces filtres.",
-    "emptyTitle": "Aucun paiement pour le moment",
-    "noPaymentsYet": "No payments recorded yet",
-    "noPaymentsYetDesc": "Payment data will appear here once transactions are recorded.",
-    "tryAdjustingFilters": "Try adjusting your date range or clearing filters."
+    "emptyTitle": "Aucun rapport généré pour le moment",
+    "emptyDescription": "Générez un rapport pour consulter les paiements et les encaissements.",
+    "presetNameLabel": "Nom du préréglage",
+    "presetNamePlaceholder": "ex. 1er trimestre — Classe A",
+    "savePreset": "Enregistrer le préréglage",
+    "savedPresetsLabel": "Préréglages enregistrés",
+    "selectPreset": "Sélectionner un préréglage…",
+    "noPresets": "Aucun préréglage enregistré pour le moment",
+    "applyPreset": "Appliquer",
+    "updatePreset": "Mettre à jour le préréglage",
+    "deletePreset": "Supprimer le préréglage",
+    "presetSaved": "Préréglage « {{name}} » enregistré.",
+    "presetUpdated": "Préréglage « {{name}} » mis à jour.",
+    "presetDeleted": "Préréglage « {{name}} » supprimé.",
+    "presetApplied": "Préréglage « {{name}} » appliqué.",
+    "presetNameRequired": "Saisissez un nom pour enregistrer ce préréglage.",
+    "presetSelectRequired": "Sélectionnez d'abord un préréglage.",
+    "presetUnavailable": "Ce préréglage n'est plus disponible.",
+    "presetsUnavailable": "Les préréglages enregistrés ne sont pas disponibles dans ce navigateur.",
+    "presetSaveFailed": "Le préréglage n'a pas pu être enregistré. Veuillez réessayer.",
+    "appliedPresetLabel": "Préréglage appliqué",
+    "presetModified": "modifié",
+    "preparingCsv": "Préparation du téléchargement CSV…",
+    "noPaymentsYet": "Aucun paiement enregistré pour le moment",
+    "noPaymentsYetDesc": "Les données de paiement apparaîtront ici dès que des transactions seront enregistrées.",
+    "tryAdjustingFilters": "Ajustez la plage de dates ou effacez les filtres."
   },
   "dashboard": {
     "eyebrow": "Console d'administration",
@@ -694,14 +688,7 @@ const fr = {
     "emptyFiltersTitle": "Aucun paiement correspondant",
     "clearFilters": "Effacer les filtres",
     "addFirstStudent": "Ajouter le premier élève",
-    "gettingStarted": "Commencez par ajouter des élèves pour recevoir des paiements scolaires.",
-    "classLabel": "Class Label",
-    "importDescription": "Import Description",
-    "importStudents": "Import Students",
-    "importingStudents": "Importing Students",
-    "noStudentsYet": "No Students Yet",
-    "searchLabel": "Search Label",
-    "statusLabel": "Status Label"
+    "gettingStarted": "Commencez par ajouter des élèves pour recevoir des paiements scolaires."
   },
   "fees": {
     "eyebrow": "Administration",
@@ -742,12 +729,7 @@ const fr = {
     "colAcademicYear": "Année scolaire",
     "colDescription": "Description",
     "colActions": "Actions",
-    "emptyDesc": "Aucun frais configuré pour cette année scolaire.",
-    "count": "Count",
-    "development": "Development Levy",
-    "lab": "Laboratory & Library",
-    "sports": "Sports & Activities",
-    "tuition": "Tuition Fee"
+    "emptyDesc": "Aucun frais configuré pour cette année scolaire."
   },
   "feeAdjustments": {
     "eyebrow": "Configuration",
@@ -794,8 +776,7 @@ const fr = {
     "emptyTitle": "Aucune règle pour l'instant",
     "emptyHint": "Créez une règle ci-dessus pour commencer.",
     "active": "Active",
-    "inactive": "Inactive",
-    "count": "Count"
+    "inactive": "Inactive"
   },
   "degradedBanner": {
     "failed": "Mises à jour en direct indisponibles — actualisez la page pour restaurer les données en temps réel.",
@@ -865,8 +846,7 @@ const fr = {
     "updateFailed": "Échec de la mise à jour de l'élève",
     "saveChanges": "Enregistrer les modifications",
     "nameRequired": "Le nom est requis",
-    "parentEmailInvalid": "Entrez une adresse e-mail valide",
-    "stale": "Stale"
+    "parentEmailInvalid": "Entrez une adresse e-mail valide"
   },
   "dateRangePicker": {
     "ariaLabel": "Sélecteur de plage de dates",
@@ -886,8 +866,7 @@ const fr = {
       "thisMonth": "Ce mois-ci",
       "lastMonth": "Mois dernier",
       "custom": "Personnalisé"
-    },
-    "dateRange": "Date Range:"
+    }
   },
   "networkStatus": {
     "offline": "Hors ligne",
@@ -915,138 +894,6 @@ const fr = {
     "attemptsCount": "Tentatives : {{count}}",
     "retryAria": "Réessayer l'opération",
     "dismissAria": "Fermer l'alerte"
-  },
-  "analytics": {
-    "avgPayment": "Avg Payment",
-    "class": "Class",
-    "classCompletion": "Class Completion",
-    "completionRate": "Collection Rate",
-    "date": "Date",
-    "eyebrow": "Finance Overview",
-    "noData": "No Data",
-    "noUnpaid": "No Unpaid",
-    "paid": "Paid",
-    "paidStudents": "Paid Students",
-    "period": {
-      "daily": "Quotidien",
-      "monthly": "Mensuel",
-      "weekly": "Hebdomadaire"
-    },
-    "subtitle": "Interactive visual trends, revenue breakdowns, and collection rates",
-    "title": "School Finance Analytics",
-    "topUnpaidCohorts": "Top Unpaid Cohorts",
-    "total": "Total",
-    "totalAmount": "Total Amount",
-    "totalOutstanding": "Total Outstanding Balance",
-    "totalOutstandingAmount": "Total Outstanding Amount",
-    "totalProcessed": "Total Revenue Collected",
-    "totalStudents": "Total Students",
-    "transactionCount": "Transaction Count",
-    "txCount": "Verified Payments",
-    "unpaid": "Unpaid",
-    "unpaidCount": "Unpaid Count",
-    "volumeTrend": "Volume Trend"
-  },
-  "forbidden": {
-    "description": "Description",
-    "goBack": "Go Back",
-    "loginNote": "Login Note",
-    "requestAccess": "Request Access",
-    "requestFormLabel": "Request Form Label",
-    "requestFormPlaceholder": "Request Form Placeholder",
-    "requestFormTitle": "Request Form Title",
-    "requestSent": "Request Sent",
-    "requestedPage": "Requested Page",
-    "roleNote": "Role Note",
-    "submitRequest": "Submit Request",
-    "title": "Title",
-    "toDashboard": "To Dashboard"
-  },
-  "paymentConfirmation": {
-    "sectionLabel": "Payment Wizard"
-  },
-  "paymentDetail": {
-    "actionFailed": "Action Failed",
-    "actionsTitle": "Actions Title",
-    "amount": "Amount",
-    "amountUnknown": "Amount Unknown",
-    "asset": "Asset",
-    "back": "Back",
-    "backToDashboard": "Back To Dashboard",
-    "className": "Class Name",
-    "confirmDispute": "Confirm Dispute",
-    "confirmRefund": "Confirm Refund",
-    "confirmed": "Confirmed",
-    "confirmedAt": "Confirmed At",
-    "createdAt": "Created At",
-    "destinationWallet": "Destination Wallet",
-    "disputeFiled": "Dispute Filed",
-    "disputeReasonLabel": "Dispute Reason Label",
-    "disputeReasonPlaceholder": "Dispute Reason Placeholder",
-    "errorMsg": "Error Msg",
-    "flagDispute": "Flag Dispute",
-    "idempotencyKey": "Idempotency Key",
-    "initiateRefund": "Initiate Refund",
-    "internalId": "Internal Id",
-    "ledger": "Ledger",
-    "loadError": "Load Error",
-    "memo": "Memo",
-    "notFound": "Not Found",
-    "pageTitle": "Page Title",
-    "paging_token": "Paging token",
-    "paymentType": "Payment Type",
-    "rawPayload": "Raw Payload",
-    "rawStatus": "Raw Status",
-    "refundInitiated": "Refund Initiated",
-    "refundReasonLabel": "Refund Reason Label",
-    "refundReasonPlaceholder": "Refund Reason Placeholder",
-    "retryCount": "Retry Count",
-    "schoolId": "School Id",
-    "sectionAdvanced": "Section Advanced",
-    "sectionAuditTrail": "Section Audit Trail",
-    "sectionBlockchain": "Section Blockchain",
-    "sectionStudentSchool": "Section Student School",
-    "sectionTransaction": "Section Transaction",
-    "sourceWallet": "Source Wallet",
-    "studentId": "Student Id",
-    "studentName": "Student Name",
-    "submitted": "Submitted",
-    "submittedAt": "Submitted At",
-    "txHash": "Tx Hash",
-    "updatedAt": "Updated At",
-    "verifiedBy": "Verified By",
-    "viewOnStellar": "View On Stellar"
-  },
-  "sessionExpiry": {
-    "discardDraft": "Discard Draft",
-    "draftRestored": "Draft Restored",
-    "warningToast": "Warning Toast"
-  },
-  "transactionDetail": {
-    "actionsAria": "Actions Aria",
-    "amount": "Amount",
-    "asset": "Asset",
-    "copyHash": "Copy Hash",
-    "date": "Date",
-    "destination": "Destination",
-    "detailsAria": "Details Aria",
-    "feeCharged": "Fee Charged",
-    "ledger": "Ledger",
-    "memo": "Memo",
-    "notes": "Notes",
-    "recordId": "Record Id",
-    "recordedBy": "Recorded By",
-    "sectionParties": "Section Parties",
-    "sectionReconciliation": "Section Reconciliation",
-    "sectionTechnical": "Section Technical",
-    "source": "Source",
-    "status": "Status",
-    "studentId": "Student Id",
-    "summaryAria": "Summary Aria",
-    "syncedAt": "Synced At",
-    "title": "Title",
-    "txHash": "Tx Hash",
-    "validation": "Validation"
   }
 };
 
