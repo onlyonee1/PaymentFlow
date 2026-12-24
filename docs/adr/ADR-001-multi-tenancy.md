@@ -1,6 +1,12 @@
 # ADR-001 — Shared-schema multi-tenancy
 
-**Status:** Accepted. This record describes the existing approach and supersedes the implementation description in [ADR-004](004-multi-tenancy-isolation.md).
+| Field | Value |
+|-------|-------|
+| **Status** | Accepted. This record describes the existing approach and supersedes the implementation description in [ADR-004](004-multi-tenancy-isolation.md). |
+| **Date** | 2026-01-20 |
+| **Review date** | 2027-01-20 |
+| **Deciders** | Payments Platform Team (multi-tenancy reviewers) |
+| **Code references** | `backend/src/middleware/tenantIsolation.js`, `backend/src/middleware/schoolContext.js`, `backend/src/models/` |
 
 ## Context
 
