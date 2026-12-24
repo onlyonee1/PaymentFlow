@@ -340,3 +340,20 @@ For integrators building on the webhook API:
 - [ ] Treat `REFUNDED` and `INVALID` as terminal — no further transitions are possible.
 - [ ] Do not assume `confirmationStatus: "confirmed"` implies `finalized`; use `confirmationState: "finalized"` for irreversibility decisions.
 - [ ] Use `X-StellarEduPay-Delivery-ID` for idempotency — the same event may be delivered more than once (at-least-once delivery).
+
+### Partial allocation and retries
+
+For each school and student, rebuild balances from successful, non-suspicious,
+non-deleted payments and manual credits. Stellar confirmation processing
+uses confirmed payments only. Reserve amounts explicitly directed to a fee
+category first. Apply the remaining pool in ascending paymentDeadline order,
+undated fees last. Break ties by fee ID in binary string order. The current
+embedded fee schema uses category as its ID. Preserve the original display
+order. Cap each fee at its amount and retain excess at the student level.
+
+All sums use integer stroops or Decimal128. A conditional write advances the
+student's balanceRevision. A losing writer reads the ledger again and retries
+with bounded backoff. Transactional callers rely on MongoDB write-conflict
+retries. Replaying the same ledger cannot add money again. A manual credit
+and its payment marker commit in the same transaction, keyed by payment ID.
+A retry with the same amount returns the prior result.

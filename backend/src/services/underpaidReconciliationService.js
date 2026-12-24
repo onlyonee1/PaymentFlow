@@ -18,6 +18,8 @@
 
 const mongoose = require('mongoose');
 const Payment = require('../models/paymentModel');
+const { updateStudentBalance } = require('../utils/studentBalanceUpdater');
+const { toStroops } = require('../utils/stellarAmount');
 const Student = require('../models/studentModel');
 const PaymentPlan = require('../models/paymentPlanModel');
 const logger = require('../utils/logger');
@@ -100,7 +102,7 @@ async function evaluateUnderpayment(payment) {
  * @returns {Promise<object>} Updated payment document
  */
 async function applyPartialCredit(paymentId, creditAmount, creditAppliedBy, schoolId) {
-  if (!creditAmount || creditAmount <= 0) {
+  if (!Number.isFinite(creditAmount) || creditAmount <= 0 || toStroops(creditAmount) === 0n) {
     throw new Error('creditAmount must be a positive number');
   }
 
@@ -115,7 +117,7 @@ async function applyPartialCredit(paymentId, creditAmount, creditAppliedBy, scho
     payment = await Payment.findOne({ txHash: paymentId, schoolId });
   }
 
-  if (!payment) {
+  if (!payment || (schoolId && payment.schoolId !== schoolId)) {
     throw new Error(`Payment not found: ${paymentId}`);
   }
 
@@ -152,56 +154,37 @@ async function applyPartialCredit(paymentId, creditAmount, creditAppliedBy, scho
   }
   const { token: studentLockToken } = studentLockInfo;
 
-  let now;
+  const now = new Date();
   try {
-    // Re-read the student's balance now that the lock is held, so the shortfall
-    // check and the write below are both based on up-to-date data.
-    const student = await Student.findOne({
-      schoolId: payment.schoolId,
-      studentId: payment.studentId,
+    // The payment is the idempotency key. A failed write rolls back the
+    // credit marker, adjustment and fee snapshot as a unit.
+    const result = await mongoose.connection.transaction(async session => {
+      const scope = { schoolId: payment.schoolId, studentId: payment.studentId };
+      const current = await Payment.findOne({ ...scope, _id: payment._id }).session(session);
+      if (!current) throw new Error('Payment no longer exists');
+      const prior = current.underpaidReconciliation;
+      if (prior.status === 'partial_credited' && toStroops(prior.appliedCredit) === toStroops(creditAmount)) {
+        return { payment: current, replay: true };
+      }
+      if (prior.status !== 'pending') throw new Error('Payment has already been reconciled');
+      const student = await Student.findOne(scope).session(session);
+      if (!student) throw new Error('Student not found');
+      if (toStroops(creditAmount) > toStroops(student.feeAmount) - toStroops(student.totalPaid || 0)) {
+        throw new Error('Partial credit cannot exceed the remaining fee balance.');
+      }
+      Object.assign(prior, {
+        status: 'partial_credited', appliedCredit: creditAmount,
+        creditAppliedAt: now, creditAppliedBy,
+      });
+      await current.save({ session });
+      await Student.updateOne(scope, { $inc: { creditAdjustments: Number(creditAmount.toFixed(7)) } }, { session });
+      const updated = await updateStudentBalance(scope.schoolId, scope.studentId, { session });
+      if (!updated) throw new Error('Student no longer exists');
+      return { payment: current, updated };
     });
-
-    if (!student) {
-      throw new Error(
-        `Student ${payment.studentId} not found in school ${payment.schoolId}`
-      );
-    }
-
-    const shortfall = Math.max(0, student.feeAmount - (student.totalPaid || 0));
-    if (creditAmount > shortfall) {
-      throw new Error(
-        `Credit amount (${creditAmount}) exceeds shortfall (${shortfall}). ` +
-        'Partial credit cannot exceed the remaining fee balance.'
-      );
-    }
-
-    now = new Date();
-
-    // Update payment with credit information
-    payment.underpaidReconciliation.status = 'partial_credited';
-    payment.underpaidReconciliation.appliedCredit = creditAmount;
-    payment.underpaidReconciliation.creditAppliedAt = now;
-    payment.underpaidReconciliation.creditAppliedBy = creditAppliedBy;
-    await payment.save();
-
-    // Update student's cumulative balance.
-    // creditAdjustments is incremented atomically so the consistency and
-    // reconciliation jobs can add it to the raw payment sum and never treat
-    // this admin-applied credit as drift.
-    const newTotalPaid = (student.totalPaid || 0) + creditAmount;
-    const newRemainingBalance = Math.max(0, student.feeAmount - newTotalPaid);
-    await Student.findOneAndUpdate(
-      { schoolId: payment.schoolId, studentId: payment.studentId },
-      {
-        $inc: { creditAdjustments: parseFloat(creditAmount.toFixed(7)) },
-        $set: {
-          totalPaid: parseFloat(newTotalPaid.toFixed(7)),
-          remainingBalance: parseFloat(newRemainingBalance.toFixed(7)),
-          feePaid: newTotalPaid >= student.feeAmount,
-        },
-      },
-      { new: true }
-    );
+    if (result.replay) return result.payment;
+    payment = result.payment;
+    const { totalPaid: newTotalPaid, remainingBalance: newRemainingBalance } = result.updated;
 
     // Audit log: record the manual credit so there is an immutable trail of
     // every admin-applied adjustment that the consistency job must respect.

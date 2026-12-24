@@ -1,4 +1,5 @@
 "use strict";
+const { updateStudentBalance } = require('../utils/studentBalanceUpdater');
 
 const { Operation, TransactionBuilder } = require("@stellar/stellar-sdk");
 const {
@@ -929,47 +930,7 @@ async function syncPaymentsForSchool(school) {
           }, { session });
 
           if (isConfirmed && !isSuspicious && !studentDeleted) {
-            const updateData = {
-              totalPaid: cumulativeTotal,
-              remainingBalance: parseFloat(Math.max(0, student.feeAmount - cumulativeTotal).toFixed(7)),
-              feePaid: cumulativeTotal >= student.feeAmount,
-            };
-
-            if (feeCategory && student.fees && student.fees.length > 0) {
-              const feeIndex = student.fees.findIndex(f => f.category === feeCategory);
-              if (feeIndex !== -1) {
-                const categoryPayments = await Payment.aggregate([
-                  {
-                    $match: {
-                      schoolId,
-                      studentId,
-                      feeCategory,
-                      confirmationStatus: "confirmed",
-                      isSuspicious: false,
-                      deletedAt: null,
-                    },
-                  },
-                  { $group: { _id: null, total: { $sum: "$amount" } } },
-                ]).session(session);
-                const categoryTotalPaid = categoryPayments.length
-                  ? parseFloat(categoryPayments[0].total.toFixed(7))
-                  : 0;
-
-                student.fees[feeIndex].totalPaid = categoryTotalPaid;
-                student.fees[feeIndex].remainingBalance = Math.max(
-                  0,
-                  student.fees[feeIndex].amount - categoryTotalPaid
-                );
-                student.fees[feeIndex].paid = categoryTotalPaid >= student.fees[feeIndex].amount;
-                updateData.fees = student.fees;
-              }
-            }
-
-            await Student.findOneAndUpdate(
-              { schoolId, studentId },
-              updateData,
-              { session }
-            );
+            await updateStudentBalance(schoolId, studentId, { session, confirmedOnly: true });
           }
 
           if (intent) {
@@ -1067,72 +1028,7 @@ async function finalizeConfirmedPayments(schoolId) {
 
     if (!isConfirmedOrAbove(nextState)) continue;
 
-    const student = await Student.findOne({
-      schoolId,
-      studentId: payment.studentId,
-    });
-    if (!student) continue;
-
-    const agg = await Payment.aggregate([
-      {
-        $match: {
-          schoolId,
-          studentId: payment.studentId,
-          confirmationStatus: "confirmed",
-          isSuspicious: false,
-          deletedAt: null,
-        },
-      },
-      { $group: { _id: null, total: { $sum: "$amount" } } },
-    ]);
-    const totalPaid = agg.length ? parseFloat(agg[0].total.toFixed(7)) : 0;
-    const remainingBalance = parseFloat(
-      Math.max(0, student.feeAmount - totalPaid).toFixed(7),
-    );
-
-    const updateData = { totalPaid, remainingBalance, feePaid: totalPaid >= student.feeAmount };
-
-    // Update fee categories if they exist
-    if (student.fees && student.fees.length > 0) {
-      const categoryPayments = await Payment.aggregate([
-        {
-          $match: {
-            schoolId,
-            studentId: payment.studentId,
-            feeCategory: { $ne: null },
-            confirmationStatus: "confirmed",
-            isSuspicious: false,
-            deletedAt: null,
-          },
-        },
-        {
-          $group: {
-            _id: "$feeCategory",
-            totalPaid: { $sum: "$amount" },
-          },
-        },
-      ]);
-
-      const categoryPaymentMap = {};
-      categoryPayments.forEach(cp => {
-        categoryPaymentMap[cp._id] = parseFloat(cp.totalPaid.toFixed(7));
-      });
-
-      // Update each fee category
-      student.fees.forEach(fee => {
-        const paid = categoryPaymentMap[fee.category] || 0;
-        fee.totalPaid = paid;
-        fee.remainingBalance = Math.max(0, fee.amount - paid);
-        fee.paid = paid >= fee.amount;
-      });
-
-      updateData.fees = student.fees;
-    }
-
-    await Student.findOneAndUpdate(
-      { schoolId, studentId: payment.studentId },
-      updateData,
-    );
+    await updateStudentBalance(schoolId, payment.studentId, { confirmedOnly: true });
   }
 }
 

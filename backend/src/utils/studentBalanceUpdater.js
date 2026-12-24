@@ -8,6 +8,7 @@
  * Issue #1034: Consolidates three divergent implementations into one.
  */
 
+const { allocateFees } = require('./feeAllocation');
 const Student = require('../models/studentModel');
 const Payment = require('../models/paymentModel');
 const { toMoney, decimalFromMongo, classifyFeePayment } = require('./money');
@@ -25,7 +26,19 @@ const { paymentAmountDecimal } = require('./stroops');
  * @returns {Promise<Object>} - Updated student object or null if not found
  */
 async function updateStudentBalance(schoolId, studentId, options = {}) {
-  const { session = null, includeFeeCategoryBreakdown = true } = options;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const result = await writeSnapshot(schoolId, studentId, options);
+    if (result !== undefined) return result;
+    if (options.session?.inTransaction()) break;
+    await new Promise(resolve => setTimeout(resolve, Math.min(2 ** attempt, 50)));
+  }
+  throw Object.assign(new Error('Student balance changed during allocation. Retry the update.'), {
+    code: 'BALANCE_CONFLICT', retryable: true,
+  });
+}
+
+async function writeSnapshot(schoolId, studentId, options) {
+  const { session = null, includeFeeCategoryBreakdown = true, confirmedOnly = false } = options;
 
   // Fetch the current student record
   const student = await Student.findOne({ schoolId, studentId }).session(session);
@@ -44,13 +57,17 @@ async function updateStudentBalance(schoolId, studentId, options = {}) {
         studentId,
         deletedAt: null,
         status: 'SUCCESS',
+        ...(confirmedOnly ? { confirmationStatus: 'confirmed' } : {}),
         isSuspicious: false,
       },
     },
-    { $group: { _id: null, total: { $sum: paymentAmountDecimal } } },
+    { $group: { _id: '$feeCategory', total: { $sum: paymentAmountDecimal } } },
   ]).session(session);
 
-  const paymentTotal = paymentAgg.length ? decimalFromMongo(paymentAgg[0].total) : toMoney(0);
+  const payments = paymentAgg.map(row => ({
+    category: row._id, amount: decimalFromMongo(row.total).toFixed(7),
+  }));
+  const paymentTotal = payments.reduce((sum, row) => sum.plus(row.amount), toMoney(0));
 
   // Include creditAdjustments in the cumulative total (Issue #1473).
   // creditAdjustments represent manual partial-credit overrides applied by admins
@@ -69,46 +86,18 @@ async function updateStudentBalance(schoolId, studentId, options = {}) {
 
   // If student has per-category fees, update those balances too
   if (includeFeeCategoryBreakdown && student.fees && student.fees.length > 0) {
-    const feesUpdated = [...student.fees];
-
-    for (let i = 0; i < feesUpdated.length; i++) {
-      const category = feesUpdated[i].category;
-
-      const categoryPayments = await Payment.aggregate([
-        {
-          $match: {
-            schoolId,
-            studentId,
-            feeCategory: category,
-            deletedAt: null,
-            status: 'SUCCESS',
-            isSuspicious: false,
-          },
-        },
-        { $group: { _id: null, total: { $sum: paymentAmountDecimal } } },
-      ]).session(session);
-
-      const categoryTotalDecimal = categoryPayments.length
-        ? decimalFromMongo(categoryPayments[0].total)
-        : toMoney(0);
-      const categoryClassification = classifyFeePayment(categoryTotalDecimal, feesUpdated[i].amount);
-
-      feesUpdated[i].totalPaid = categoryClassification.cumulativeTotal;
-      feesUpdated[i].remainingBalance = categoryClassification.remainingBalance;
-      feesUpdated[i].paid = categoryClassification.feePaid;
-    }
-
-    updateData.fees = feesUpdated;
+    updateData.fees = allocateFees(student.fees, payments, creditAdjustments.toFixed(7));
   }
 
-  // Persist the update
-  const updatedStudent = await Student.findOneAndUpdate(
-    { schoolId, studentId },
-    updateData,
+  // A stale writer must re-read both the student and the ledger. An absent
+  // revision is version zero for students created before this field existed.
+  const revision = student.balanceRevision || 0;
+  const updated = await Student.findOneAndUpdate(
+    { schoolId, studentId, balanceRevision: revision || { $in: [0, null] } },
+    { $set: updateData, $inc: { balanceRevision: 1 } },
     { new: true, session }
   );
-
-  return updatedStudent;
+  return updated || undefined;
 }
 
 module.exports = {

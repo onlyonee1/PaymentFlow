@@ -35,6 +35,7 @@ const studentSchema = new mongoose.Schema(
     classHistory: { type: [classAssignmentSchema], default: [] },
     academicYear: { type: String },
     feeAmount: { type: Number, required: true, min: [0, 'Fee amount cannot be negative'] },
+    balanceRevision: { type: Number, default: 0 },
     fees: { type: [feeCategorySchema], default: [] },
     paymentDeadline: { type: Date, default: null },
     feePaid: { type: Boolean, default: false, index: true },
