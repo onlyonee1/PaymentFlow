@@ -752,6 +752,17 @@ jobs:
       - name: Run API schema regression tests
         run: npx jest tests/api-schema-regression.test.js tests/apiContractTests.test.js tests/responseEnvelopeCompatibility.test.js --forceExit
 
+  validate-security-exceptions:
+    name: Validate security-exceptions.json schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+      - name: Validate security exceptions schema and expiry
+        run: node scripts/validate-security-exceptions.js
+
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
@@ -778,6 +789,7 @@ jobs:
       - api-schema-regression
       - cross-browser-smoke
       - contract-simulation
+      - validate-security-exceptions
     steps:
       - run: echo "All required checks passed."
 

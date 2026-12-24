@@ -9,7 +9,8 @@
         "owner": "Example Owner <example@example.com>",
         "expires": "EXAMPLE-REMOVE",
         "justification": "THIS IS AN EXAMPLE ENTRY — REMOVE BEFORE USE. Replace with the real CVE ID, affected image, a genuine justification, and a real expiry date no more than 90 days from today.",
-        "risk_accepted_by": "Example Engineering Lead"
+        "risk_accepted_by": "Example Engineering Lead",
+        "linked_issue": "EXAMPLE"
       }
     ]
   },
