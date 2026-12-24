@@ -1,85 +1,57 @@
-# Multi-Currency Support (Issue #623)
+# Multi-Currency / Multi-Asset Support
 
 ## Overview
 
-PaymentFlow supports fee collection in local fiat currencies (USD, NGN, GHS, etc.)
-while Stellar transactions are denominated in XLM or USDC. This document describes
-the live exchange-rate integration.
+PaymentFlow accepts settlement payments in multiple Stellar assets. Each asset must be explicitly registered in the payment registry before the system will credit it against a student's fee.
 
-## Architecture
+## Supported Assets
 
-### Rate Provider
-- **Primary**: CoinGecko `/api/v3/simple/price` for XLM and USDC prices.
-- **Fallback**: Stale cache served when the feed is unavailable, so payment
-  collection never hard-blocks on a price-feed outage.
+| Asset | Type | Issuer (testnet) | Issuer (mainnet) |
+|-------|------|-----------------|-----------------|
+| XLM   | native | — | — |
+| USDC  | credit_alphanum4 | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` | `GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` |
 
-### Caching
-- Rates are cached in Redis (shared across replicas) with a **60-second TTL**.
-- When Redis is unavailable, an in-process LRU map (bounded by
-  `CURRENCY_LRU_MAX_SIZE`, default 100) provides per-replica caching.
-- The cache is keyed by fiat currency code so USD, NGN, GHS, etc. are stored
-  and invalidated independently.
+## Registry Validation Rules
 
-### Decimal Precision
-- All internal amounts use **stroops** (1 XLM = 10,000,000 stroops).
-- Fiat conversion uses `decimal.js` to avoid IEEE 754 drift.
-- Each currency applies its own decimal-place rule (e.g. JPY → 0 dp, KWD → 3 dp,
-  USD/EUR/NGN → 2 dp). Rules are exported in `CURRENCY_DECIMALS`.
+The registry applies the following checks before crediting any settlement:
 
-### Payment Intent Rate Lock
-- On payment intent creation the current rate is captured via `captureFiatSnapshot`.
-- The locked rate and its expiry (15 minutes, matching the intent TTL) are stored
-  on the intent document.
-- Payments submitted after the rate has expired are rejected with a prompt to
-  refresh.
+1. **Asset code must be in `ACCEPTED_ASSETS`** — unknown codes are rejected with `ASSET_NOT_ACCEPTED`.
+2. **Asset type must match the catalogue entry** — a `credit_alphanum4` USDC operation cannot be accepted as `native`.
+3. **Credit asset issuer must match exactly** — USDC from any issuer other than the pinned canonical address is rejected with `issuer_mismatch`. This prevents look-alike token fraud.
+4. **Native XLM must have no issuer** — operations that set an issuer on a native payment are rejected.
 
-## API
+## Settlement Record Fields
 
-### `GET /api/payments/rates`
-Returns the current XLM and USDC rates for the school's local currency.
+Each accepted settlement creates a payment record containing:
 
-```json
-{
-  "available": true,
-  "currency": "USD",
-  "rates": { "XLM": 0.24, "USDC": 1.00 },
-  "lastFetchedAt": "2026-01-15T12:00:00.000Z",
-  "stale": false
-}
-```
+| Field | Description |
+|-------|-------------|
+| `txHash` | Stellar transaction hash (unique per school via idempotency guard) |
+| `schoolId` | Tenant scope — queries must always include this |
+| `studentId` | Student the settlement is applied to |
+| `assetCode` | `XLM` or `USDC` |
+| `assetType` | `native` or `credit_alphanum4` |
+| `issuer` | Canonical issuer address, or `null` for native XLM |
+| `amount` | Settled amount (7 decimal places, stored as a number) |
+| `status` | `confirmed` once validated |
+| `settledAt` | ISO 8601 timestamp of settlement |
 
-## Service API
+## Test Coverage
 
-```js
-const svc = require('./services/currencyConversionService');
+Contract-level settlement path tests live in:
 
-// Convert crypto amount to fiat
-const result = await svc.convertToLocalCurrency(10, 'XLM', 'USD');
-// { available: true, localAmount: 2.40, rate: 0.24, currency: 'USD', rateTimestamp: ... }
+- `tests/contract-multi-asset-settlement.test.js` — fixture matrix covering all supported pairs and all unsupported combinations, tagged `@nightly`
+- `tests/multi-asset-support.test.js` — backend multi-asset service layer tests
+- `tests/usdcIssuerValidation.test.js` — issuer pinning unit tests
+- `tests/payment-instructions-asset-validation.test.js` — API endpoint validation
 
-// Enrich a payment object with fiat equivalent
-const enriched = await svc.enrichPaymentWithConversion(payment, 'USD');
+## Adding a New Asset
 
-// Check CoinGecko response shape (for canary / contract tests)
-const check = svc.checkCoinGeckoResponseShape(responseBody, 'usd');
-// { ok: true } or { ok: false, reason: '...' }
-```
+1. Add the asset definition to `ACCEPTED_ASSETS` in `backend/src/config/stellarConfig.js` with the pinned issuer address for each network.
+2. Add the new asset/issuer pair to the `SUPPORTED_ASSETS` fixture matrix in `tests/contract-multi-asset-settlement.test.js`.
+3. Update this document's supported assets table.
+4. If currency conversion is needed, register a conversion rate in `currencyConversionService`.
 
-## Configuration
+## Nightly Suite
 
-| Variable | Default | Description |
-|---|---|---|
-| `ALLOWED_FIAT_CURRENCIES` | Built-in list | Comma-separated allowlist override |
-| `CURRENCY_LRU_MAX_SIZE` | `100` | In-process LRU cap |
-| `DEFAULT_FIAT_CURRENCY` | `USD` | Currency used when school has no preference set |
-| `PAYMENT_INTENT_TTL_MS` | `900000` (15 min) | Intent + rate-lock lifetime |
-
-## Tests
-
-| File | Coverage |
-|---|---|
-| `tests/currencyConversion.test.js` | Service unit tests including LRU, allowlist, Decimal precision |
-| `tests/currencyService.test.js` | Frontend cache wrapper (`cached` flag correctness) |
-| `tests/coinGeckoContract.test.js` | API shape contract + canary |
-| `tests/multi-asset-support.test.js` | XLM / USDC asset detection and conversion |
-| `tests/decimalPrecisionAPI.test.js` | Decimal utility: stroops, rounding, Joi integration |
+Settlement matrix tests are tagged `@group nightly`. The root Jest config runs all tests in CI; the nightly label signals that exhaustive matrix runs are part of the scheduled full suite.
