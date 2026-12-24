@@ -12,7 +12,7 @@ groups:
             Endpoint {{ $labels.endpoint_id }} for school {{ $labels.school_id }}
             has failed {{ $value }} consecutive delivery attempts. Check the
             endpoint configuration and recent delivery history.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"
 
       # Alert when more than 20% of webhook deliveries are failing over a 5-minute window
       - alert: WebhookHighFailureRate
@@ -25,14 +25,13 @@ groups:
         for: 5m
         labels:
           severity: warning
-          owner: api
         annotations:
           summary: "High webhook delivery failure rate"
           description: >
             More than 20% of webhook deliveries are failing (current rate:
             {{ printf "%.1f" (mul 100 $value) }}%).
             Check dead-letter queue and endpoint health.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"
 
       # Alert when dead-letter count exceeds 50 for any school
       - alert: WebhookDeadLetterGrowing
@@ -40,14 +39,13 @@ groups:
         for: 0m
         labels:
           severity: critical
-          owner: api
         annotations:
           summary: "Webhook dead-letter queue growing for school {{ $labels.schoolId }}"
           description: >
             School {{ $labels.schoolId }} has {{ $value }} webhook deliveries in the
             dead-letter queue. Investigate endpoint health and replay failed deliveries
             via POST /api/webhook-deliveries/:id/replay or the admin DLQ endpoint.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"
 
       # Alert when webhook delivery latency p95 exceeds 5 seconds
       - alert: WebhookHighLatency
@@ -56,13 +54,12 @@ groups:
         for: 5m
         labels:
           severity: warning
-          owner: api
         annotations:
           summary: "Webhook delivery p95 latency is high"
           description: >
             The 95th-percentile webhook delivery time has exceeded 5 seconds.
             Deliveries approaching the 10 s timeout may be failing silently.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"
 
       # Alert when the oldest pending webhook retry is more than 1 hour old.
       # Under normal operation the max backoff is 15 min (WEBHOOK_MAX_BACKOFF_MS).
@@ -73,7 +70,6 @@ groups:
         for: 5m
         labels:
           severity: warning
-          owner: api
         annotations:
           summary: "Webhook retry queue has a stale delivery"
           description: >
@@ -82,7 +78,7 @@ groups:
             Check that the webhook retry scheduler is running and that no lease is
             stuck in 'processing' state (recoverStuckLeases threshold is
             WEBHOOK_LEASE_TIMEOUT_MS, default 30 s).
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"
 
       # Alert when 4xx permanent errors are spiking.
       # Unlike 5xx transient errors, 4xx responses are NOT retried — each one
@@ -95,7 +91,6 @@ groups:
         for: 5m
         labels:
           severity: warning
-          owner: api
         annotations:
           summary: "Webhook 4xx permanent errors are spiking"
           description: >
@@ -104,4 +99,4 @@ groups:
             failed delivery is silently dropped. Check endpoint authentication,
             payload schema, and URL configuration.
             Current rate: {{ printf "%.3f" $value }} req/s.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/WEBHOOK_INTEGRATION.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-webhook-delivery.md"

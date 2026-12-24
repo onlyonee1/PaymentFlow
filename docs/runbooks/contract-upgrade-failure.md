@@ -1,8 +1,27 @@
 # Contract Upgrade Failure Recovery Runbook
 
+**Owner:** Blockchain / Contracts Team  
+**Last Reviewed:** 2026-09-30  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Audience:** Platform operators and on-call engineers  
-**Scope:** Soroban escrow contract upgrade failures, key loss, and rollback procedures  
 **Related:** `backend/src/services/contractUpgradeControls.js`, `docs/smart-contract-threat-model.md` (SC-08)
+
+## Scope
+
+Covers emergency pause, failed Soroban escrow contract upgrade recovery, key-loss containment, and WASM rollback procedures.
+
+## Prerequisites
+
+- `OPERATOR` or `OWNER` signing credentials (`OWNER` required for `unpause` and rollback upgrade proposals; 2-OWNER quorum required for upgrade execution).
+- Previous known-good WASM SHA-256 hash recorded in [`contracts/registry.json`](../../contracts/registry.json).
+- Access to `SOROBAN_RPC_URL` and incident log channel (`#blockchain-on-call`).
+
+## Success Criteria
+
+- Contract is either safely paused or restored to a verified known-good WASM hash with `version()` matching `contracts/registry.json`.
+- Upgrade rollback record is logged via `rollbackUpgrade()` and backend `contract_version_checks_total{supported="false"}` returns to `0`.
+- End-to-end simulation passes before resuming production traffic.
 
 ---
 

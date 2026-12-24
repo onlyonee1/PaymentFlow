@@ -1,5 +1,24 @@
 # Release and Rollback Checklist
 
+**Owner:** Platform / Release Team  
+**Last Reviewed:** 2026-09-27  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](runbooks/README.md)
+
+## Scope
+
+Covers auditable pre-flight checks, database migration ordering, rollout monitoring, post-release verification, and emergency rollback procedures for every PaymentFlow deployment.
+
+## Prerequisites
+
+- Green CI gate on the release commit SHA, verified immutable container image tags (`sha-<commit>`), and a pre-release MongoDB backup snapshot.
+- Cluster write access (`kubectl` / GitHub Actions deploy workflow) and release storage path (`releases/<YYYY-MM-DD>-<sha>/`).
+
+## Success Criteria
+
+- Target environment runs the pinned release SHA with `/health` and `/health/ready` green, migrations verified, and post-deployment smoke tests passing (or cleanly rolled back to the previous ReplicaSet SHA on failure).
+- Release evidence artifacts and operator timestamps are archived in the release storage bucket.
+
 > **Purpose:** Provide a repeatable, auditable procedure for every deployment
 > to PaymentFlow. All steps must be recorded with a timestamp and the operator
 > who performed them. Irreversible steps are called out explicitly.

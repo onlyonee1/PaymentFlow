@@ -1,5 +1,24 @@
 # Secret Rotation Rollback Runbook
 
+**Owner:** Security / Platform Team  
+**Last Reviewed:** 2026-09-25  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)
+
+## Scope
+
+Covers rolling back a failed or partially applied rotation of `JWT_SECRET`, `WEBHOOK_SECRET_ENCRYPTION_KEY`, or `SIGNER_MASTER_KEY` when `scripts/verify-rotation.js` fails or post-rotation health checks degrade.
+
+## Prerequisites
+
+- Access to the previous secret values from the secure vault/backup and `kubectl` access to the target namespace.
+- Database backup snapshot taken prior to any `--apply` re-encryption run and an open incident log for recording rollback actions.
+
+## Success Criteria
+
+- Service deployment rolls back cleanly, `scripts/verify-rotation.js` passes, and decryption/authentication checks succeed across all active pods.
+- Rollback timestamp, operator, and root cause are recorded in the incident log.
+
 > Companion to `docs/operator-runbooks.md § Key Rotation`.  
 > Use this runbook when `scripts/verify-rotation.js` exits non-zero or when
 > post-rotation health checks fail.

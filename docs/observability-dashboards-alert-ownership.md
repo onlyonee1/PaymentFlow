@@ -410,14 +410,22 @@ File issues to resolve them and update this section when resolved.
 
 ## 7. Runbook Index
 
-| Runbook | Path | Covers |
-|---------|------|--------|
-| Operator Runbooks (main) | `docs/operator-runbooks.md` | Redis/queue down, Horizon down, MongoDB down, stuck payments, key rotation, restore procedure, canary deployment |
-| Price Feed Staleness | `docs/runbooks/price-feed-staleness.md` | CoinGecko / Coinbase feed recovery |
-| Wallet Rotation | `docs/runbooks/wallet-rotation.md` | Rotating the school Stellar wallet address |
-| Signer Key Rotation | `docs/runbooks/signer-key-rotation.md` | Rotating `SIGNER_MASTER_KEY` |
-| Incident Response | `docs/incident-response-checklist.md` | End-to-end incident handling |
-| Backup and Recovery | `docs/runbooks/backup-recovery.md` | Cadence, restore validation, RPO/RTO targets, and staleness escalation |
+> **Canonical Runbook Index:** See [`docs/runbooks/README.md`](runbooks/README.md) for the complete authoritative runbook index with owning teams, 90-day review cadence, overdue flags, and full alert-to-runbook routing.
+
+All Prometheus alert rules in `monitoring/alerts/*.yml` link exclusively to indexed runbooks listed in [`docs/runbooks/README.md`](runbooks/README.md). Key entry points:
+
+| Runbook | Path | Owning Team |
+|---------|------|-------------|
+| **Full Runbook Index** | `docs/runbooks/README.md` | Platform / SRE |
+| Operator Runbooks (main) | `docs/operator-runbooks.md` | Platform / SRE |
+| Incident Response | `docs/runbooks/incident-response.md` | Platform / SRE |
+| Backup and Recovery | `docs/runbooks/backup-recovery.md` | Platform / Database |
+| Price Feed Staleness | `docs/runbooks/price-feed-staleness.md` | Backend / API |
+| Redis Degradation | `docs/runbooks/redis-degradation.md` | Platform / Backend |
+| SLO Runbooks (`slo-*.md`) | `docs/runbooks/slo-*.md` | Per-SLO Owner |
+| Soroban Instruction Budget | `docs/runbooks/soroban-budget.md` | Blockchain / Contracts |
+| Stuck Payments | `docs/runbooks/stuck-payments.md` | Payments / Support |
+| Wallet & Signer Key Rotation | `docs/runbooks/wallet-rotation.md`, `docs/runbooks/signer-key-rotation.md` | Blockchain / Security |
 
 ---
 

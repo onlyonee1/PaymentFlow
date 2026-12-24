@@ -1,9 +1,27 @@
 # Runbook: SLO-5 — Retry Queue Age / Error Budget
 
-**Alert names:** `SLORetryQueueDepthWarning` · `SLORetryQueueDepthCritical` · `SLODeadLetterGrowing`  
+**Owner:** Backend / Payments Team  
+**Last Reviewed:** 2026-09-29  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Alert names:** `SLORetryQueueDepthWarning` · `SLORetryQueueDepthCritical` · `SLODeadLetterGrowing` · `PaymentDeadLetterQueueDepthHigh` · `PaymentQueueBackpressureHighWater` · `PaymentQueueNearCapacity`  
 **SLO target:** `pending_verification_backlog{status="pending"}` < 100 at all times  
 **Severity:** warning (> 50) / critical (> 200 or dead-letter > 0 for 10 m)  
 **Component:** `retryService.js` / `retryServiceSelector.js` — pending-verification retry backend  
+
+## Scope
+
+Covers diagnosing and draining retry queue backlogs, queue backpressure alerts, and dead-letter queue growth (`SLORetryQueue*`, `SLODeadLetterGrowing`, `PaymentDeadLetterQueueDepthHigh`, `PaymentQueueBackpressureHighWater`, `PaymentQueueNearCapacity`).
+
+## Prerequisites
+
+- Access to Grafana Transaction Queue & SLO dashboards, `/health` worker status, Redis/BullMQ or MongoDB `PendingVerification` collection, and admin DLQ endpoints.
+- Access to worker scaling (`QUEUE_CONCURRENCY`, `TX_QUEUE_CONCURRENCY`, `MAX_QUEUE_DEPTH`).
+
+## Success Criteria
+
+- `pending_verification_backlog{status="pending"} < 50`, queue depth drops below `QUEUE_BACKPRESSURE_LOW_WATER`, and dead-letter growth stops.
+- Every dead-lettered transaction is triaged (replayed or closed with an audit reason) and all queue alerts clear.
 
 ---
 

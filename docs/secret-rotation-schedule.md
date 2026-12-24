@@ -1,5 +1,24 @@
 # Secret Rotation Schedule
 
+**Owner:** Security / Platform Team  
+**Last Reviewed:** 2026-10-19  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](runbooks/README.md)
+
+## Scope
+
+Defines mandatory rotation frequencies, rotation procedures, and CI audit-trail recording for all managed secrets (`JWT_SECRET`, `WEBHOOK_SECRET_ENCRYPTION_KEY`, `SIGNER_MASTER_KEY`, MongoDB credentials, and external API tokens).
+
+## Prerequisites
+
+- Security/Platform access to Kubernetes Secrets / secret manager, GitHub Actions Secrets (`SECRET_ROTATION_LAST_*`), and the `.github/workflows/secret-rotation.yml` workflow.
+- Reviewed rollback steps in [`docs/runbooks/secret-rotation-rollback.md`](runbooks/secret-rotation-rollback.md) before applying production rotations.
+
+## Success Criteria
+
+- Overdue secret is rotated without unscheduled downtime, `scripts/verify-rotation.js` succeeds, and `/health` reports healthy.
+- `SECRET_ROTATION_LAST_*` is updated to the current ISO-8601 date and the CI audit workflow completes cleanly.
+
 This document defines the rotation schedule for all critical secrets in PaymentFlow,
 the procedures for rotating each, and how to record a rotation in the CI audit trail.
 

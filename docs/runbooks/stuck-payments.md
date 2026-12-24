@@ -1,8 +1,26 @@
 # Runbook: Stuck Payments
 
+**Owner:** Payments / Support Team  
+**Last Reviewed:** 2026-09-26  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Audience:** Support and operations engineers  
 **Severity:** P2 (no funds lost; user-visible payment status is incorrect)  
 **Escalation path:** On-call backend engineer → Payment platform team → Stellar integration team
+
+## Scope
+
+Covers triaging and resolving payments stuck in `PENDING` or `SUBMITTED`, payment-limit rejection spikes (`PaymentLimitTriggeredFrequently`, `PaymentLimitBlockingMostPayments`), and receipt generation failures (`ReceiptGenerationFailures`, `ReceiptGenerationSystemicFailure`).
+
+## Prerequisites
+
+- Authenticated admin API access (with audit reason) or read-only MongoDB/Horizon query access.
+- Transaction hash (`txHash`), `schoolId`, `studentId`, and `correlationId` for affected payments.
+
+## Success Criteria
+
+- Every stuck payment is reconciled against Stellar Horizon finality and moved to its verified status (`SUCCESS` or `FAILED`) with an audit log entry.
+- Student balances, payment limits, and receipt generation return to normal with zero duplicate credits.
 
 ---
 

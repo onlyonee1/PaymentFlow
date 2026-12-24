@@ -26,6 +26,7 @@ groups:
             maxmemory. At current growth rate evictions may start, causing rate
             limit counters and idempotency keys to be dropped. Review memory
             usage and consider increasing maxmemory or purging stale keys.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/redis-degradation.md"
 
       # ── Critical: Redis memory above 95% ─────────────────────────────────
       - alert: RedisMemoryCritical
@@ -44,6 +45,7 @@ groups:
             Redis is using {{ $value | humanizePercentage }} of its configured
             maxmemory. Key evictions are likely already occurring. Rate limit
             counters and session data may be lost. Page on-call.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/redis-degradation.md"
 
       # ── Warning: Redis replication — no connected replicas ────────────────
       # redis_connected_slaves is 0 on a standalone instance or when all
@@ -61,6 +63,7 @@ groups:
             deployment, an automatic failover cannot be completed safely until
             at least one replica reconnects. Check replica container health and
             network connectivity between sentinels and replicas.
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/redis-degradation.md"
 
       # ── Warning: Redis replication lag above 5 s ──────────────────────────
       # redis_replication_lag is exposed by redis_exporter when replication is
@@ -78,11 +81,4 @@ groups:
             5 s threshold. A failover at this lag would lose writes not yet
             replicated to the replica. Investigate network latency between
             primary and replica, or disk I/O contention on the primary.
-
-      - alert: RateLimitPersistenceDegraded
-        expr: sum by (route_class, mode) (increase(rate_limit_degraded_requests_total[5m])) > 0
-        labels:
-          severity: warning
-        annotations:
-          summary: "Shared rate limiting unavailable for {{ $labels.route_class }} ({{ $labels.mode }})"
-          description: "Check Redis connectivity and the configured outage mode."
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/redis-degradation.md"

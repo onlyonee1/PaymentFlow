@@ -1,10 +1,28 @@
 # Runbook: SLO-3 — Webhook Delivery Success
 
-**Alert names:** `SLOWebhookSuccessFastBurn` · `SLOWebhookSuccessSlowBurn`  
+**Owner:** Backend / Integrations Team  
+**Last Reviewed:** 2026-09-29  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Alert names:** `SLOWebhookSuccessFastBurn` · `SLOWebhookSuccessSlowBurn` · `WebhookEndpointConsecutiveFailures` · `WebhookHighFailureRate` · `WebhookDeadLetterGrowing` · `WebhookHighLatency` · `WebhookStaleRetry` · `WebhookPermanent4xxSpike`  
 **SLO target:** ≥ 99 % of webhook delivery attempts succeed (30-day rolling)  
 **Error budget:** 1 % — roughly 1 in 100 webhook events may fail after all retries  
 **Severity:** critical (fast burn) / warning (slow burn)  
 **Component:** `webhookService.js` — outbound HMAC-signed webhook deliveries  
+
+## Scope
+
+Covers diagnosing outbound webhook delivery failures, high latency, stale retries, permanent 4xx spikes, and dead-letter queue replay (`SLOWebhook*`, `Webhook*`).
+
+## Prerequisites
+
+- Access to Grafana Webhooks & SLO dashboards, admin webhook replay API (`POST /api/webhook-deliveries/:id/replay`), and outbound delivery logs.
+- Contact channel for affected school integration administrators if their receiver endpoint is down or rejecting signatures.
+
+## Success Criteria
+
+- Webhook delivery success ratio recovers to ≥ 99% and delivery p95 latency returns below 5,000 ms.
+- Failed deliveries for recovered endpoints are replayed cleanly with zero duplicate side effects and all webhook alerts clear.
 
 ---
 

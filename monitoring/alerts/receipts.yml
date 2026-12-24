@@ -15,7 +15,6 @@ groups:
         for: 10m
         labels:
           severity: warning
-          owner: api
         annotations:
           summary: "Receipt generation failing via {{ $labels.source }}"
           description: >
@@ -24,7 +23,7 @@ groups:
             being confirmed on-chain, but parents and admins will not receive
             receipts. Search logs for "receipt generation failed" or "Receipt
             subscriber failed" to get the txHash and underlying error.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#receiptgenerationfailures"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/stuck-payments.md"
 
       # ── Critical: receipts are failing for essentially every payment ─────
       # Compares receipt failures against confirmed-payment throughput. A ratio
@@ -40,7 +39,6 @@ groups:
         for: 15m
         labels:
           severity: critical
-          owner: api
         annotations:
           summary: "Receipt generation is systemically broken"
           description: >
@@ -49,4 +47,4 @@ groups:
             pipeline, not isolated bad data. Payments themselves are unaffected
             (funds are on-chain and recorded), but every affected payment will
             need its receipt backfilled once the root cause is fixed.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/observability.md#receiptgenerationsystemicfailure"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/stuck-payments.md"

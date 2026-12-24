@@ -1,9 +1,27 @@
 # Runbook: SLO-4 — Blockchain Reconciliation Lag
 
-**Alert names:** `SLOReconciliationLagWarning` · `SLOReconciliationLagCritical`  
+**Owner:** Blockchain / Payments Team  
+**Last Reviewed:** 2026-09-29  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Alert names:** `SLOReconciliationLagWarning` · `SLOReconciliationLagCritical` · `HorizonPollSchoolFallingBehind` · `HorizonRateLimitedDespiteBudget` · `HorizonPollBudgetCollapsed` · `HorizonPollBudgetSaturated` · `PaymentReconciliationMismatchRateHigh`  
 **SLO target:** 95 % of schools reconciled (latest Horizon transaction polled) within 5 minutes  
 **Severity:** warning (> 3 deferral cycles ≈ 1.5 min) / critical (> 9 cycles ≈ 5 min SLO breach)  
 **Component:** `transactionPollingService.js` — Horizon poll budget system  
+
+## Scope
+
+Covers diagnosing and mitigating Horizon polling deferral lag, poll-budget exhaustion, Horizon 429 throttling, and reconciliation mismatch spikes (`SLOReconciliationLag*`, `HorizonPoll*`, `HorizonRateLimitedDespiteBudget`, `PaymentReconciliationMismatchRateHigh`).
+
+## Prerequisites
+
+- Access to Grafana Stellar & SLO dashboards, Prometheus metrics, and `HORIZON_POLL_*` / `STELLAR_HORIZON_URLS` configuration.
+- Access to [`docs/horizon-rate-limits.md`](../horizon-rate-limits.md) for poll-budget calculation reference.
+
+## Success Criteria
+
+- `horizon_poll_max_deferral_cycles <= 3` (reconciliation lag < 5 minutes) and `horizon_rate_limited_total` rate drops to zero.
+- Reconciliation mismatch rate falls below `PAYMENT_RECONCILIATION_MISMATCH_RATE_THRESHOLD` and all alerts clear.
 
 ---
 

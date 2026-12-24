@@ -1,5 +1,24 @@
 # StellarEduPay Operator Runbooks
 
+**Owner:** Platform / SRE Team  
+**Last Reviewed:** 2026-08-30 *(⚠️ Overdue — >90-day review cadence)*  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](runbooks/README.md)
+
+## Scope
+
+Covers core operational recovery playbooks for the async payment pipeline: canary deployment rollouts, Redis/queue outages, Stellar Horizon outages, MongoDB outages, stuck payment triage, Kubernetes secret provisioning, key rotation, and database restore procedures.
+
+## Prerequisites
+
+- Authenticated `kubectl` / Docker Compose access for the target cluster and namespace (`kubectl config current-context` verified).
+- Access to `/health`, `/health/ready`, `/metrics`, Grafana dashboards, and an open incident or change record.
+
+## Success Criteria
+
+- Affected subsystem (Redis, Horizon polling, MongoDB, or canary rollout) returns to healthy `/health` status with zero unreviewed dead-letter entries or duplicate payment credits.
+- All manual overrides, rotations, or restore steps are logged with operator identity and timestamp.
+
 These runbooks cover the main operational failures for the async payment path: Redis or queue outage, Horizon outage, Mongo or database outage, stuck payments, key rotation, and restore.
 
 For your first action, start from the signature you were paged with: [`docs/oncall-triage-index.md`](./oncall-triage-index.md) maps every alert name to an immediate action, diagnostic commands, escalation criteria, and the owning runbook below. The incident checklist (Phase 1) points responders at the same index.

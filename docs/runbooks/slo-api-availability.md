@@ -1,10 +1,28 @@
 # Runbook: SLO-1 — API Availability
 
-**Alert names:** `SLOApiAvailabilityFastBurn` · `SLOApiAvailabilitySlowBurn`
+**Owner:** Backend / API Team  
+**Last Reviewed:** 2026-11-23  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Alert names:** `SLOApiAvailabilityFastBurn` · `SLOApiAvailabilitySlowBurn` · `SLOApiFiveMinuteErrorRate` · `ApiHigh5xxRateWarning` · `ApiHigh5xxRateCritical` · `ApiLatencyP95High` · `ApiLatencyP99Critical`
 **SLO target:** ≥ 99.9 % of HTTP requests return a non-5xx response (30-day rolling)
 **Error budget:** 43.2 minutes per 30 days of fully-down equivalent
 **Severity:** critical (fast burn) / warning (slow burn)
 **Component:** Express.js API backend
+
+## Scope
+
+Covers diagnosing and mitigating elevated HTTP 5xx error rates and API latency SLO burn alerts (`SLOApiAvailability*`, `ApiHigh5xxRate*`, `ApiLatency*`) on the Express.js backend.
+
+## Prerequisites
+
+- Access to Grafana SLO & Infrastructure dashboards, Prometheus PromQL, backend structured logs, and Kubernetes rollout controls.
+- Access to `/health` and `/metrics` endpoints across backend replicas.
+
+## Success Criteria
+
+- 5-minute API error ratio returns below 0.1% (`slo:api_availability:ratio_rate5m >= 0.999`) and p95 latency returns below 1 s.
+- All firing `SLOApiAvailability*`, `ApiHigh5xxRate*`, and `ApiLatency*` alerts resolve and stay clear for 15 minutes.
 
 ---
 

@@ -1,9 +1,27 @@
 # Runbook: SLO-2 — Payment Confirmation Latency
 
-**Alert names:** `SLOPaymentLatencyFastBurn` · `SLOPaymentLatencySlowBurn`  
+**Owner:** Payments / Backend Team  
+**Last Reviewed:** 2026-09-29  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Alert names:** `SLOPaymentLatencyFastBurn` · `SLOPaymentLatencySlowBurn` · `SLOPaymentIntentP95` · `SLOPaymentListP95` · `PaymentProcessingLatencyHigh`  
 **SLO target:** p95 ≤ 60 seconds for ≥ 95 % of payments (30-day rolling)  
 **Severity:** critical (fast burn) / warning (slow burn)  
 **Component:** Payment processing pipeline (pollingService → concurrentPaymentProcessor → paymentConfirmationStateMachine)  
+
+## Scope
+
+Covers diagnosing and resolving elevated payment confirmation and processing latency across Horizon polling, concurrent payment processing, and MongoDB persistence (`SLOPaymentLatency*`, `SLOPaymentIntentP95`, `SLOPaymentListP95`, `PaymentProcessingLatencyHigh`).
+
+## Prerequisites
+
+- Access to Grafana Payments & SLO dashboards, Prometheus, Horizon circuit-breaker status, and MongoDB slow-query logs.
+- Access to backend worker concurrency and Horizon polling environment configuration.
+
+## Success Criteria
+
+- Payment processing p95 latency returns to ≤ 60 seconds and payment intent/list endpoints return within SLO targets.
+- All firing `SLOPayment*` and `PaymentProcessingLatencyHigh` alerts clear and remain stable for 15 minutes.
 
 ---
 

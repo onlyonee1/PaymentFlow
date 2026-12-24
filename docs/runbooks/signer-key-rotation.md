@@ -1,8 +1,27 @@
 # Signer Key Rotation Runbook
 
+**Owner:** Security / Platform Team  
+**Last Reviewed:** 2026-09-26  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Issue #63** — Long-lived operational keys create avoidable blast radius
 without a tested rotation process. This runbook documents the staged rotation
 procedure with verification, rollback, and audit logging.
+
+## Scope
+
+Covers four-phase staged rotation (prepare, apply, verify, commit) of `SIGNER_MASTER_KEY` encrypting per-school Stellar signing keys at rest in MongoDB.
+
+## Prerequisites
+
+- Verified pre-rotation MongoDB backup and `ROTATION_OPERATOR` identity.
+- Newly generated 64-char hex `SIGNER_MASTER_KEY` alongside current `SIGNER_MASTER_KEY_OLD` in a secure operator shell (never in git or logs).
+- `kubectl` and secret-manager write permissions plus access to [`docs/runbooks/secret-rotation-rollback.md`](secret-rotation-rollback.md).
+
+## Success Criteria
+
+- `scripts/rotate-signer-key-staged.js --apply` reports zero re-encryption failures and `scripts/verify-rotation.js` passes.
+- Deployment runs cleanly with only the new `SIGNER_MASTER_KEY` (`SIGNER_MASTER_KEY_OLD` removed) and the rotation audit trail is logged in CI.
 
 ---
 

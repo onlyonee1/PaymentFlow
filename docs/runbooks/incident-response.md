@@ -1,5 +1,24 @@
 # Incident Response Runbook
 
+**Owner:** Platform / SRE Team  
+**Last Reviewed:** 2026-10-21  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)
+
+## Scope
+
+Authoritative end-to-end incident triage, severity classification (P1/P2/P3), first-30-minutes response, escalation paths, and school communications for PaymentFlow production incidents (including infrastructure, heap, leader election, log shipping, and admin alerts).
+
+## Prerequisites
+
+- Access to Grafana/Prometheus dashboards, centralized logs, Kubernetes/Docker cluster controls, and `#backend-on-call` / `#security-incidents`.
+- Assigned Incident Commander and open incident record (pair with [`docs/incident-response-checklist.md`](../incident-response-checklist.md) for audit timestamps).
+
+## Success Criteria
+
+- Incident is mitigated, affected services return to healthy `/health` and SLO targets, and customer/school communications are closed out.
+- Complete timestamped incident timeline is preserved and a post-mortem issue is scheduled within 48 hours for P1/P2 events.
+
 > **Audience:** On-call engineers, incident commanders, and communications owners.
 > This runbook defines severity levels, response SLAs, escalation paths,
 > first-30-minutes procedures, and school communication templates for PaymentFlow.

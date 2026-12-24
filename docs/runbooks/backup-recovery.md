@@ -1,5 +1,26 @@
 # Backup and recovery runbook
 
+**Owner:** Platform / Database Team  
+**Last Reviewed:** 2026-11-23  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)
+
+## Scope
+
+Covers MongoDB backup verification, staleness alert response (`BackupStale`, `BackupCriticallyStale`, `BackupNotRun`, `BackupRestoreTestStale`, `BackupVerificationStale`), and database recovery using `scripts/backup.sh` and `scripts/restore.sh`.
+
+## Prerequisites
+
+- Shell and cluster access to the MongoDB deployment and backup host directory (`BACKUP_DIR`).
+- Validated target `MONGO_URI` and access to a staging environment for dry-run restore verification.
+- Incident commander approval before executing any destructive (`--drop`) restore in production.
+
+## Success Criteria
+
+- A valid, non-corrupt MongoDB archive is verified with `mongorestore --dryRun` and restored cleanly to staging or target environment.
+- Collection counts, indexes, and payment records match on-chain Stellar transaction state.
+- Backup freshness metrics recover and all backup alerts clear in Prometheus.
+
 This runbook describes the backup and restore behavior implemented in this
 repository and the recovery targets that still need operational validation.
 It is for the on-call platform/database operator. Do not treat an untested

@@ -1,7 +1,27 @@
 # Asset Whitelist Upgrade Runbook
 
+**Owner:** Blockchain / Contracts Team  
+**Last Reviewed:** 2026-10-19  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Issue:** #306 — Define and validate asset type and decimal precision on-chain  
 **Component:** `backend/src/config/assetRegistry.js`
+
+## Scope
+
+Covers adding, updating, or retiring Stellar payment assets in the on-chain and backend asset whitelist (`backend/src/config/assetRegistry.js`) and verifying decimal precision enforcement.
+
+## Prerequisites
+
+- Verified Stellar issuer public key (`G...`) and decimal precision for the target asset.
+- Access to staging/testnet environment and `tests/contractAssetValidation.test.js`.
+- Maintainer approval and coordinated school communication before mainnet rollout.
+
+## Success Criteria
+
+- New or updated asset passes whitelist, asset-type, and decimal-precision validation in staging and production.
+- Unauthorized or mistyped assets continue to be rejected before broadcast.
+- `docs/multi-currency-support.md` and `.env.example` reflect any issuer changes.
 
 ---
 
@@ -11,7 +31,7 @@ The asset registry enforces three on-chain guards for every contract operation:
 
 1. **Whitelist** — only registered assets may fund an escrow.  
 2. **Type validation** — `native` vs `credit_alphanum4` must match the registered type.  
-3. **Decimal precision** — amounts with more decimal places than the asset supports are rejected before broadcasting.
+3. **Decimal precision** — amounts exceeding the asset's decimal precision are rejected before broadcasting.
 
 Default whitelist: **XLM** (7 d.p., native) and **USDC** (7 d.p., credit_alphanum4).
 

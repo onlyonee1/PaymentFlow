@@ -6,11 +6,10 @@ groups:
         for: 5m
         labels:
           severity: critical
-          owner: api
         annotations:
           summary: "Payment dead-letter queue has exceeded 20 jobs"
           description: >
             {{ $value }} payment jobs have exhausted retries and are awaiting
             operator review. Inspect the admin dead-letter queue and replay or
             resolve each job after investigating its failure reason.
-          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/operator-runbooks.md#redis-or-queue-down"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/slo-retry-queue.md"

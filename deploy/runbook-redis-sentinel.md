@@ -1,5 +1,24 @@
 # Runbook: Redis Sentinel High-Availability
 
+**Owner:** Platform / Infrastructure Team  
+**Last Reviewed:** 2026-11-23  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](../docs/runbooks/README.md)
+
+## Scope
+
+Covers deploying, verifying, failing over, and recovering the Redis Sentinel high-availability topology (1 primary, 2 replicas, 3 sentinels, quorum 2) backing PaymentFlow rate limiting, sessions, idempotency keys, and BullMQ queues.
+
+## Prerequisites
+
+- Access to Docker Compose (`docker-compose.sentinel.yml`) or Kubernetes Redis Sentinel pods and `redis-cli`.
+- Configured `REDIS_SENTINEL_HOSTS`, `REDIS_SENTINEL_NAME`, and `REDIS_PASSWORD` credentials.
+
+## Success Criteria
+
+- All 3 Sentinels agree on a single healthy primary with 2 connected replicas (`sentinel master mymaster` shows `flags: master` and `num-slaves: 2`).
+- Backend replicas connect cleanly after failover with zero dropped idempotency or queue locks.
+
 ## Overview
 
 PaymentFlow uses Redis for rate limiting, session management, idempotency keys,

@@ -16,7 +16,7 @@ groups:
             {{ $value | humanize }} instructions — above the 80% warning threshold
             (80,000,000 of 100,000,000). Investigate for contract logic growth
             before transactions start failing. See runbook for remediation steps.
-          runbook: "docs/runbooks/soroban-budget.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/soroban-budget.md"
 
       - alert: SorobanInstructionBudgetCritical
         expr: soroban_instructions_used > 90000000
@@ -32,4 +32,4 @@ groups:
             {{ $value | humanize }} instructions — above the 90% critical
             threshold. Contract transactions are at immediate risk of budget
             overrun and silent failure. Escalate immediately.
-          runbook: "docs/runbooks/soroban-budget.md"
+          runbook_url: "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/runbooks/soroban-budget.md"

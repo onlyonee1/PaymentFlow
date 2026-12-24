@@ -1,5 +1,24 @@
 # Secret Rotation Runbook
 
+**Owner:** Security / Platform Team  
+**Last Reviewed:** 2026-11-23  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)
+
+## Scope
+
+Covers emergency and scheduled rotation for every secret class in PaymentFlow (`JWT_SECRET`, `SIGNER_MASTER_KEY`, `WEBHOOK_SECRET_ENCRYPTION_KEY`, database/Redis credentials, and external API tokens).
+
+## Prerequisites
+
+- Security/Platform operator access to Kubernetes Secrets / secret manager, `MONGO_URI`, and GitHub Actions (`secret-rotation.yml`).
+- Open incident or change-management ticket to record operator identity, timestamp, and affected secret class (never record secret values).
+
+## Success Criteria
+
+- Replacement secret is deployed across all active replicas, `scripts/verify-rotation.js` exits `0`, and `/health` reports healthy.
+- Previous compromised/expired secret is revoked, `SECRET_ROTATION_LAST_*` is updated, and the CI audit workflow records the rotation.
+
 This runbook covers rotating every secret class used by PaymentFlow. Follow it whenever a secret is suspected or confirmed to have been leaked.
 
 ---

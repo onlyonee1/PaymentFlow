@@ -1,8 +1,26 @@
 # Runbook: School Wallet Address Rotation
 
-**Component:** `School.stellarAddress`, `transactionPollingService`, `schoolController.rotateStellarAddress`
-**Severity:** high — this is the account that receives every parent's fee payment for the school.
-**Closes:** [#1387](https://github.com/StellarEdu/StellarEduPay/issues/1387)
+**Owner:** Blockchain / Payments Team  
+**Last Reviewed:** 2026-08-30 *(⚠️ Overdue — >90-day review cadence)*  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
+**Component:** `School.stellarAddress`, `transactionPollingService`, `schoolController.rotateStellarAddress`  
+**Severity:** high — this is the account that receives every parent's fee payment for the school.  
+**Closes:** [#1387](https://github.com/onlyonee1/PaymentFlow/issues/1387)
+
+## Scope
+
+Covers safely rotating a school's receiving Stellar public wallet (`School.stellarAddress`), updating Horizon polling cursors, and draining in-flight transactions without missing parent payments.
+
+## Prerequisites
+
+- Funded replacement Stellar account (`G...`) with required asset trustlines (e.g., USDC) verified on the target network (`testnet` or `mainnet`).
+- Admin authentication with school-operator authorization and an active maintenance/communication notice to the school.
+
+## Success Criteria
+
+- `School.stellarAddress` reflects the new verified public key and `transactionPollingService` advances its cursor on the new wallet without errors.
+- A test payment to the new wallet verifies and credits cleanly, and in-flight payments to the previous wallet are reconciled.
 
 ---
 

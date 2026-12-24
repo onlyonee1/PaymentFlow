@@ -1,5 +1,25 @@
 # Incident Response Checklist
 
+**Owner:** Platform / SRE Team  
+**Last Reviewed:** 2026-09-27  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](runbooks/README.md)  
+**Primary Companion:** [`docs/runbooks/incident-response.md`](runbooks/incident-response.md)
+
+## Scope
+
+Auditable, timestamped operational checklist covering incident role assignment, triage, containment, credential-exposure response, payment-integrity breach handling, and post-incident evidence capture.
+
+## Prerequisites
+
+- Active incident ticket opened per [`docs/runbooks/incident-response.md`](runbooks/incident-response.md).
+- Designated Incident Commander, API Operator, Database Operator, and Communications Owner with access to audit logs and escalation channels.
+
+## Success Criteria
+
+- Every applicable checklist step is completed and stamped with operator identity and UTC timestamp.
+- Containment, recovery verification, and post-mortem follow-ups are recorded with zero skipped steps lacking documented justification.
+
 > **Purpose:** Provide a repeatable, auditable procedure for handling production
 > incidents in PaymentFlow. Every step below must be recorded with a timestamp
 > and the operator who performed it. No step may be skipped without an explicit

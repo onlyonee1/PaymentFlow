@@ -1,5 +1,24 @@
 # Runbook: SLO burn rate
 
+**Owner:** Platform / SRE Team  
+**Last Reviewed:** 2026-09-25  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)
+
+## Scope
+
+Covers multi-window SLO error-budget burn triage across all five PaymentFlow SLOs and routing operators to the specific per-SLO runbook (`slo-api-availability.md`, `slo-payment-latency.md`, `slo-webhook-delivery.md`, `slo-reconciliation-lag.md`, `slo-retry-queue.md`).
+
+## Prerequisites
+
+- Access to the Grafana SLO dashboard (`monitoring/grafana/dashboards/slo.json`) and Prometheus alert manager.
+- Familiarity with the error budget freeze policy in [`docs/slo-definitions.md`](../slo-definitions.md).
+
+## Success Criteria
+
+- Affected SLO is identified, its dedicated per-SLO runbook is engaged, and short-window burn rate drops below the warning threshold.
+- Remaining 30-day error budget is documented and release-freeze rules are applied if budget is exhausted.
+
 The SLO dashboard is `paymentflow-slos` in Grafana. Every SLO has a 30-day
 rolling window, an owner, and an alert in `monitoring/alerts/slo.yml`.
 

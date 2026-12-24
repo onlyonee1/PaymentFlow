@@ -1,8 +1,25 @@
 # Runbook: Redis Degradation
 
+**Owner:** Platform / Backend Team  
+**Last Reviewed:** 2026-10-20  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Severity:** P2 — Service Degraded  
-**Owner:** Platform / Backend On-Call  
-**Related docs:** [`docs/redis-dependency.md`](../redis-dependency.md)
+**Related docs:** [`docs/redis-dependency.md`](../redis-dependency.md), [`deploy/runbook-redis-sentinel.md`](../../deploy/runbook-redis-sentinel.md)
+
+## Scope
+
+Covers detection, safe degradation verification, and recovery when Redis experiences high memory pressure, replication lag, Sentinel failover, or complete unavailability (`RedisMemoryHigh`, `RedisMemoryCritical`, `RedisNoReplicasConnected`, `RedisReplicationLagHigh`).
+
+## Prerequisites
+
+- Access to Redis/Sentinel CLI (`redis-cli`), Kubernetes pod logs, and `/health` / `/metrics` endpoints.
+- Understanding of MongoDB fallback retry mode (`retryServiceSelector.js`) and replica count (`REPLICA_COUNT`).
+
+## Success Criteria
+
+- Redis primary and replicas report healthy (`connected_slaves >= 1`, memory below threshold, replication lag cleared).
+- BullMQ transaction queues, distributed locks, and shared rate limiters resume normal operation without duplicate payment processing.
 
 ---
 

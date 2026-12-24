@@ -1,9 +1,27 @@
 # Runbook: Price Feed Staleness
 
+**Owner:** Backend / API Team  
+**Last Reviewed:** 2026-06-30 *(⚠️ Overdue — >90-day review cadence)*  
+**Review Cadence:** 90 days  
+**Runbook Index:** [`docs/runbooks/README.md`](README.md)  
 **Alert names:** `PriceFeedStalenessWarning` · `PriceFeedStale` · `PriceFeedNoRecentSuccess`  
 **Severity:** warning / critical  
 **Component:** `currencyConversionService` — CoinGecko / Coinbase Exchange price feeds  
-**Closes:** [#891](https://github.com/manuelusman73-png/StellarEduPay/issues/891)
+**Closes:** [#891](https://github.com/onlyonee1/PaymentFlow/issues/891)
+
+## Scope
+
+Covers diagnosing and recovering stale or unavailable XLM/USDC-to-fiat exchange rates from CoinGecko and Coinbase Exchange (`PriceFeedStalenessWarning`, `PriceFeedStale`, `PriceFeedNoRecentSuccess`).
+
+## Prerequisites
+
+- Access to the Price Feed Grafana dashboard (`monitoring/grafana/dashboards/price_feed.json`) and backend logs.
+- Access to Kubernetes/environment configuration (`COINGECKO_API_KEY`, `PRICE_CACHE_TTL_MS`, `PRICE_STALE_THRESHOLD_MS`) and Redis cache inspection tools.
+
+## Success Criteria
+
+- `price_feed_stale == 0` and `price_feed_staleness_seconds < 300` for at least one active provider.
+- Fiat conversion endpoints return `available: true` with fresh rates and all price-feed alerts clear.
 
 ---
 
