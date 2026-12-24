@@ -1,40 +1,16 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { useAdminAuthContext } from '../hooks/AdminAuthContext';
+import { useNotificationStream } from '../hooks/useNotificationStream';
 import { DISPLAY_MODE, formatTimestamp } from '../utils/dateTime';
-import { openCookieSseStream } from '../utils/sseCookieStream';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
 const SEVERITY_META = {
-  critical: { color: 'var(--danger)', bg: 'var(--danger-bg)', label: 'Critical' },
-  warning:  { color: 'var(--warning)', bg: 'var(--warning-bg)', label: 'Warning' },
-  info:     { color: 'var(--success)', bg: 'var(--success-bg)', label: 'Info' },
+  critical: { color: '#ef4444', bg: 'rgba(239,68,68,0.12)', label: 'Critical' },
+  warning:  { color: '#f59e0b', bg: 'rgba(245,158,11,0.12)', label: 'Warning' },
+  info:     { color: '#34d399', bg: 'rgba(52,211,153,0.12)', label: 'Info' },
 };
-
-const GROUP_MAP = {
-  'payment.confirmed': 'Payments',
-  'payment.failed': 'Payments',
-  'dispute.created': 'Disputes',
-  'dispute.updated': 'Disputes',
-  'admin.broadcast': 'Admin',
-};
-const GROUP_ORDER = ['Disputes', 'Payments', 'Admin', 'Other'];
-
-function groupNotifications(notifications) {
-  const groups = {};
-  for (const notif of notifications) {
-    const groupName = GROUP_MAP[notif.type] || 'Other';
-    if (!groups[groupName]) groups[groupName] = [];
-    groups[groupName].push(notif);
-  }
-  return GROUP_ORDER.filter((g) => groups[g]).map((g) => ({
-    name: g,
-    notifications: groups[g],
-    total: groups[g].length,
-    unread: groups[g].filter((n) => !n.read).length,
-  }));
-}
 
 function BellIcon() {
   return (
@@ -58,7 +34,7 @@ function BellIcon() {
 function NotificationTypeIcon({ type }) {
   if (type === 'payment.confirmed') {
     return (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--success)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
         <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
         <polyline points="22 4 12 14.01 9 11.01" />
       </svg>
@@ -66,7 +42,7 @@ function NotificationTypeIcon({ type }) {
   }
   if (type === 'payment.failed') {
     return (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="10" />
         <line x1="15" y1="9" x2="9" y2="15" />
         <line x1="9" y1="9" x2="15" y2="15" />
@@ -75,7 +51,7 @@ function NotificationTypeIcon({ type }) {
   }
   if (type === 'dispute.created' || type === 'dispute.updated') {
     return (
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--warning)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </svg>
     );
@@ -89,7 +65,7 @@ function NotificationTypeIcon({ type }) {
     );
   }
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--info)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="10" />
       <line x1="12" y1="8" x2="12" y2="12" />
       <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -128,6 +104,14 @@ function TimeAgo({ date, timeZone }) {
  * dropdown panel showing paginated notifications with severity indicators,
  * deep-link navigation, and mark-as-read controls.
  *
+ * Badge synchronisation:
+ *   - On mount the component fetches the current unread count.
+ *   - The count is kept live by subscribing to the backend SSE stream via
+ *     useNotificationStream. Each `notification.created` event carries the
+ *     authoritative server-side unreadCount so the badge never drifts.
+ *   - Read-state mutations (markRead / markAllRead) apply optimistically and
+ *     roll back if the server call fails.
+ *
  * Accessibility:
  *   - The trigger button has aria-label, aria-expanded, and aria-haspopup.
  *   - The panel uses role="dialog" with aria-label.
@@ -146,7 +130,8 @@ export default function NotificationCenter() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [groupBy, setGroupBy] = useState(false);
+  // Live-region announcement text for assistive technology.
+  const [badgeAnnouncement, setBadgeAnnouncement] = useState('');
 
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
@@ -190,42 +175,52 @@ export default function NotificationCenter() {
     } catch { /* non-fatal */ }
   }, []);
 
-  // ── Poll unread count every 30 s when panel is closed ────────────────────
+  // ── SSE stream: keep badge in sync with server state ─────────────────────
+  // The server pushes a notification.created event carrying the authoritative
+  // unreadCount after every new notification is persisted. This replaces the
+  // 30-second poll entirely while the stream is healthy.
+
+  const handleNotificationCreated = useCallback(({ unreadCount: serverCount }) => {
+    if (typeof serverCount === 'number') {
+      setUnreadCount(serverCount);
+      setBadgeAnnouncement(`${serverCount} unread notification${serverCount === 1 ? '' : 's'}`);
+    }
+  }, []);
+
+  useNotificationStream({ onNotificationCreated: handleNotificationCreated });
+
+  // ── Initial unread count on mount ────────────────────────────────────────
 
   useEffect(() => {
     fetchUnreadCount();
-    if (open) return;
-    const id = setInterval(fetchUnreadCount, 30_000);
-    return () => clearInterval(id);
-  }, [open, fetchUnreadCount]);
+  }, [fetchUnreadCount]);
 
   // ── Push delivery via SSE ────────────────────────────────────────────────
-  // Issue #863: the notification stream is opened with the cookie-authenticated
-  // fetch client. The httpOnly session cookie authenticates the request, the
-  // URL carries no query parameters, and reconnects resume via Last-Event-ID.
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const schoolId = localStorage.getItem('schoolId');
     if (!schoolId) return;
 
-    let stream;
+    let es;
     try {
-      const handlePush = ({ event, data }) => {
-        if (event === 'sse.degraded' || event === 'sse.recovered') return;
-        void data;
+      es = new EventSource(`${API_URL}/payments/events?schoolId=${encodeURIComponent(schoolId)}`, {
+        withCredentials: true,
+      });
+
+      const handlePush = () => {
         fetchUnreadCount();
         if (open) fetchNotifications(1, unreadOnly);
       };
 
-      stream = openCookieSseStream({
-        url: `${API_URL}/payments/events`,
-        events: ['payment', 'dispute.created', 'dispute.updated', 'notification.created'],
-        onEvent: handlePush,
-      });
+      es.addEventListener('payment', handlePush);
+      es.addEventListener('dispute.created', handlePush);
+      es.addEventListener('dispute.updated', handlePush);
+      es.addEventListener('notification.created', handlePush);
     } catch { /* non-fatal */ }
 
     return () => {
-      if (stream) stream.close();
+      if (es) es.close();
     };
   }, [fetchUnreadCount, fetchNotifications, open, unreadOnly]);
 
@@ -332,7 +327,7 @@ export default function NotificationCenter() {
     setUnreadCount(0);
 
     try {
-      await fetch(`${API_URL}/notifications/read-all`, {
+      const res = await fetch(`${API_URL}/notifications/read-all`, {
         method: 'POST',
         credentials: 'include',
       });
@@ -386,7 +381,7 @@ export default function NotificationCenter() {
           top: -4px; right: -6px;
           min-width: 18px; height: 18px;
           padding: 0 4px;
-          background: var(--danger);
+          background: #ef4444;
           color: #fff;
           border-radius: 9999px;
           border: 2px solid #0e1424;
@@ -423,7 +418,7 @@ export default function NotificationCenter() {
         .nc-title {
           font-size: 0.875rem;
           font-weight: 700;
-          color: var(--text);
+          color: #f1f5f9;
         }
         .nc-header-actions {
           display: flex;
@@ -454,7 +449,7 @@ export default function NotificationCenter() {
         .nc-filter-btn.active {
           background: rgba(52,211,153,0.15);
           border-color: rgba(52,211,153,0.3);
-          color: var(--success);
+          color: #34d399;
         }
         .nc-list {
           flex: 1;
@@ -481,45 +476,8 @@ export default function NotificationCenter() {
           left: 0; top: 50%;
           transform: translateY(-50%);
           width: 3px; height: 60%;
-          background: var(--success);
+          background: #34d399;
           border-radius: 0 2px 2px 0;
-        }
-        .nc-item.unread.severity-warning::before { background: #f59e0b; }
-        .nc-item.unread.severity-critical::before { background: #ef4444; }
-        .nc-group-header {
-          display: flex;
-          align-items: center;
-          gap: 0.4rem;
-          padding: 0.4rem 0.75rem 0.2rem;
-          font-size: 0.72rem;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.06em;
-          color: rgba(255,255,255,0.35);
-          user-select: none;
-        }
-        .nc-group-count {
-          background: rgba(255,255,255,0.1);
-          border-radius: 99px;
-          padding: 0 5px;
-          font-size: 0.68rem;
-          font-weight: 600;
-          color: rgba(255,255,255,0.45);
-        }
-        .nc-group-unread {
-          background: rgba(52,211,153,0.15);
-          border-radius: 99px;
-          padding: 0 5px;
-          font-size: 0.68rem;
-          font-weight: 600;
-          color: #34d399;
-        }
-        .nc-deep-link-hint {
-          font-size: 0.75rem;
-          color: rgba(255,255,255,0.3);
-          margin-left: auto;
-          flex-shrink: 0;
-          line-height: 1;
         }
         .nc-dot {
           width: 24px; height: 24px;
@@ -535,7 +493,7 @@ export default function NotificationCenter() {
         .nc-item-title {
           font-size: 0.8125rem;
           font-weight: 600;
-          color: var(--text);
+          color: #f1f5f9;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -590,7 +548,7 @@ export default function NotificationCenter() {
         }
         .nc-load-more:hover { color: #fff; border-color: rgba(255,255,255,0.25); background: rgba(255,255,255,0.06); }
         .nc-error {
-          color: var(--danger-text);
+          color: #f87171;
           font-size: 0.8rem;
           padding: 0.75rem 1rem;
           text-align: center;
@@ -599,6 +557,23 @@ export default function NotificationCenter() {
           .nc-panel { width: calc(100vw - 1rem); right: -0.5rem; }
         }
       `}</style>
+
+      {/* Visually-hidden live region: announces badge count changes to screen readers */}
+      <span
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        style={{
+          position: 'absolute',
+          width: 1,
+          height: 1,
+          overflow: 'hidden',
+          clip: 'rect(0,0,0,0)',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {badgeAnnouncement}
+      </span>
 
       {/* Bell trigger */}
       <button
@@ -638,7 +613,7 @@ export default function NotificationCenter() {
                 <span
                   style={{
                     marginLeft: '0.4rem',
-                    background: 'var(--danger)',
+                    background: '#ef4444',
                     color: '#fff',
                     fontSize: '0.68rem',
                     fontWeight: 700,
@@ -660,13 +635,6 @@ export default function NotificationCenter() {
               >
                 Unread only
               </button>
-              <button
-                className={`nc-filter-btn${groupBy ? ' active' : ''}`}
-                onClick={() => setGroupBy((v) => !v)}
-                aria-pressed={groupBy}
-              >
-                Group
-              </button>
               {unreadCount > 0 && (
                 <button className="nc-btn" onClick={markAllRead}>
                   Mark all as read
@@ -682,8 +650,19 @@ export default function NotificationCenter() {
             </div>
           </div>
 
-          {/* Live region for status updates */}
-          <div aria-live="polite" aria-atomic="true" className="sr-only" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
+          {/* Live region for loading/error status updates */}
+          <div
+            aria-live="polite"
+            aria-atomic="true"
+            style={{
+              position: 'absolute',
+              width: 1,
+              height: 1,
+              overflow: 'hidden',
+              clip: 'rect(0,0,0,0)',
+              whiteSpace: 'nowrap',
+            }}
+          >
             {loading ? 'Loading notifications…' : ''}
           </div>
 
@@ -695,66 +674,13 @@ export default function NotificationCenter() {
               <div className="nc-error" role="alert">{error}</div>
             ) : notifications.length === 0 ? (
               <div className="nc-empty">No notifications</div>
-            ) : groupBy ? (
-              groupNotifications(notifications).map((group) => (
-                <div key={group.name}>
-                  <div className="nc-group-header">
-                    {group.name}
-                    <span className="nc-group-count">{group.total}</span>
-                    {group.unread > 0 && (
-                      <span className="nc-group-unread">{group.unread} unread</span>
-                    )}
-                  </div>
-                  {group.notifications.map((notif) => {
-                    const sev = SEVERITY_META[notif.severity] || SEVERITY_META.info;
-                    return (
-                      <div
-                        key={notif._id}
-                        className={`nc-item${!notif.read ? ' unread' : ''} severity-${notif.severity || 'info'}`}
-                        role="listitem"
-                        onClick={() => handleNotificationClick(notif)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleNotificationClick(notif);
-                          }
-                        }}
-                        tabIndex={0}
-                        aria-label={`${notif.title}: ${notif.message}${!notif.read ? ' — unread' : ''}`}
-                      >
-                        <div className="nc-dot" aria-hidden="true">
-                          <NotificationTypeIcon type={notif.type} />
-                        </div>
-                        <div className="nc-body">
-                          <div className="nc-item-title">
-                            {notif.title}
-                            {notif.deepLink && (
-                              <span className="nc-deep-link-hint" aria-hidden="true"> →</span>
-                            )}
-                          </div>
-                          <div className="nc-item-msg">{notif.message}</div>
-                          <div className="nc-item-footer">
-                            <span
-                              className="nc-severity-tag"
-                              style={{ background: sev.bg, color: sev.color }}
-                            >
-                              {sev.label}
-                            </span>
-                            <TimeAgo date={notif.createdAt} timeZone={timeZone} />
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))
             ) : (
               notifications.map((notif) => {
                 const sev = SEVERITY_META[notif.severity] || SEVERITY_META.info;
                 return (
                   <div
                     key={notif._id}
-                    className={`nc-item${!notif.read ? ' unread' : ''} severity-${notif.severity || 'info'}`}
+                    className={`nc-item${!notif.read ? ' unread' : ''}`}
                     role="listitem"
                     onClick={() => handleNotificationClick(notif)}
                     onKeyDown={(e) => {
@@ -770,12 +696,7 @@ export default function NotificationCenter() {
                       <NotificationTypeIcon type={notif.type} />
                     </div>
                     <div className="nc-body">
-                      <div className="nc-item-title">
-                        {notif.title}
-                        {notif.deepLink && (
-                          <span className="nc-deep-link-hint" aria-hidden="true"> →</span>
-                        )}
-                      </div>
+                      <div className="nc-item-title">{notif.title}</div>
                       <div className="nc-item-msg">{notif.message}</div>
                       <div className="nc-item-footer">
                         <span

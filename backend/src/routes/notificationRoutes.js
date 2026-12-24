@@ -11,6 +11,7 @@ const {
   getUnreadCount,
   getPreferences,
   updatePreferences,
+  streamNotificationEvents,
 } = require('../controllers/notificationController');
 const { resolveSchool } = require('../middleware/schoolContext');
 const { requireAdminAuth } = require('../middleware/auth');
@@ -25,6 +26,10 @@ router.get('/', validateQuery(queries.notifications), getNotifications);
 // GET /api/notifications/unread-count — fast count for badge display
 // Registered before /:id patterns to avoid route shadowing
 router.get('/unread-count', getUnreadCount);
+
+// GET /api/notifications/events — SSE stream for real-time badge synchronisation
+// Must be registered before any /:id catch-all to avoid route shadowing.
+router.get('/events', streamNotificationEvents);
 
 // GET /api/notifications/preferences — get per-type notification preferences
 router.get('/preferences', getPreferences);

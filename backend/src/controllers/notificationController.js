@@ -6,6 +6,7 @@ const {
   markAllAsRead,
   getUnreadCount,
 } = require('../services/inAppNotificationService');
+const { addClient, removeClient } = require('../services/sseService');
 const {
   getPreferences,
   setPreferences,
@@ -195,6 +196,37 @@ async function updatePreferencesHandler(req, res, next) {
   }
 }
 
+/**
+ * GET /api/notifications/events
+ *
+ * Opens a Server-Sent Events stream for the authenticated school.
+ * The client receives `notification.created` events pushed by the backend
+ * whenever inAppNotificationService.createNotification() persists a new
+ * notification. Each event payload contains:
+ *   { notification: {...}, unreadCount: N }
+ *
+ * Heartbeat, connection-cap enforcement, and cross-replica fan-out are
+ * handled by sseService.addClient().
+ */
+function streamNotificationEvents(req, res) {
+  const { schoolId } = req;
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  if (!addClient(schoolId, res)) {
+    res.write('event: error\ndata: {"error":"too_many_connections"}\n\n');
+    res.end();
+    return;
+  }
+
+  req.on('close', () => {
+    removeClient(schoolId, res);
+  });
+}
+
 module.exports = {
   getNotifications: getNotificationsHandler,
   markRead: markReadHandler,
@@ -202,4 +234,5 @@ module.exports = {
   getUnreadCount: getUnreadCountHandler,
   getPreferences: getPreferencesHandler,
   updatePreferences: updatePreferencesHandler,
+  streamNotificationEvents,
 };

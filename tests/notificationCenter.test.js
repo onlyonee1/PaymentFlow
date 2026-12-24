@@ -155,6 +155,215 @@ describe('notificationCreationSubscriber', () => {
   });
 });
 
+// ── streamNotificationEvents SSE handler ─────────────────────────────────────
+
+describe('streamNotificationEvents', () => {
+  let streamNotificationEventsHandler;
+  const mockAddClient = jest.fn();
+  const mockRemoveClient = jest.fn();
+
+  beforeAll(() => {
+    jest.mock('../backend/src/services/sseService', () => ({
+      addClient: (...args) => mockAddClient(...args),
+      removeClient: (...args) => mockRemoveClient(...args),
+    }));
+
+    ({ streamNotificationEvents: streamNotificationEventsHandler } =
+      require('../backend/src/controllers/notificationController'));
+  });
+
+  afterEach(() => {
+    mockAddClient.mockReset();
+    mockRemoveClient.mockReset();
+  });
+
+  const makeSSERes = () => {
+    const res = {
+      setHeader: jest.fn(),
+      flushHeaders: jest.fn(),
+      write: jest.fn(),
+      end: jest.fn(),
+      on: jest.fn(),
+    };
+    return res;
+  };
+
+  const makeReq = (schoolId = 's1') => {
+    const handlers = {};
+    return {
+      schoolId,
+      on: jest.fn((event, cb) => { handlers[event] = cb; }),
+      _trigger: (event) => handlers[event]?.(),
+    };
+  };
+
+  it('sets SSE headers and flushes before registering the client', () => {
+    mockAddClient.mockReturnValue(true);
+    const req = makeReq();
+    const res = makeSSERes();
+
+    streamNotificationEventsHandler(req, res);
+
+    expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'text/event-stream');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-cache');
+    expect(res.setHeader).toHaveBeenCalledWith('Connection', 'keep-alive');
+    expect(res.flushHeaders).toHaveBeenCalled();
+    expect(mockAddClient).toHaveBeenCalledWith('s1', res);
+  });
+
+  it('writes an error event and ends the response when the connection cap is reached', () => {
+    mockAddClient.mockReturnValue(false);
+    const req = makeReq();
+    const res = makeSSERes();
+
+    streamNotificationEventsHandler(req, res);
+
+    expect(res.write).toHaveBeenCalledWith(
+      expect.stringContaining('too_many_connections')
+    );
+    expect(res.end).toHaveBeenCalled();
+  });
+
+  it('removes the client when the request closes', () => {
+    mockAddClient.mockReturnValue(true);
+    const req = makeReq();
+    const res = makeSSERes();
+
+    streamNotificationEventsHandler(req, res);
+    req._trigger('close');
+
+    expect(mockRemoveClient).toHaveBeenCalledWith('s1', res);
+  });
+});
+
+// ── Stream-driven badge count changes ─────────────────────────────────────────
+//
+// These tests verify that inAppNotificationService.createNotification()
+// emits a notification.created SSE event carrying the authoritative
+// unreadCount so connected clients can update their badge without polling.
+
+describe('stream-driven unread count (inAppNotificationService)', () => {
+  let createNotificationFn;
+  let mockSseEmit;
+
+  beforeEach(() => {
+    jest.resetModules();
+
+    // Mock Notification model
+    const mockNotificationDoc = {
+      _id: 'n-stream-1',
+      type: 'payment.confirmed',
+      severity: 'info',
+      title: 'Payment Confirmed',
+      message: 'Paid',
+      deepLink: null,
+      read: false,
+      createdAt: new Date(),
+    };
+    jest.mock('../backend/src/models/notificationModel', () => ({
+      create: jest.fn().mockResolvedValue(mockNotificationDoc),
+      countDocuments: jest.fn().mockResolvedValue(7),
+    }));
+
+    // Capture the SSE emit call
+    mockSseEmit = jest.fn();
+    jest.mock('../backend/src/services/sseService', () => ({
+      emit: (...args) => mockSseEmit(...args),
+      addClient: jest.fn().mockReturnValue(true),
+      removeClient: jest.fn(),
+    }));
+
+    jest.mock('../backend/src/utils/logger', () => {
+      const m = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+      m.child = () => m;
+      return m;
+    });
+
+    ({ createNotification: createNotificationFn } =
+      require('../backend/src/services/inAppNotificationService'));
+  });
+
+  it('emits a notification.created event carrying the server unreadCount', async () => {
+    await createNotificationFn({
+      schoolId: 'sch-stream',
+      type: 'payment.confirmed',
+      severity: 'info',
+      title: 'Payment Confirmed',
+      message: 'Your payment was confirmed.',
+    });
+
+    expect(mockSseEmit).toHaveBeenCalledWith(
+      'sch-stream',
+      'notification.created',
+      expect.objectContaining({
+        unreadCount: 7,
+        notification: expect.objectContaining({
+          type: 'payment.confirmed',
+          read: false,
+        }),
+      })
+    );
+  });
+
+  it('emits the updated unreadCount after a second notification is created', async () => {
+    const Notification = require('../backend/src/models/notificationModel');
+    // Simulate the count rising from 7 to 8 after the second notification.
+    Notification.countDocuments
+      .mockResolvedValueOnce(7)
+      .mockResolvedValueOnce(8);
+
+    await createNotificationFn({
+      schoolId: 'sch-stream',
+      type: 'payment.confirmed',
+      severity: 'info',
+      title: 'First',
+      message: 'First payment confirmed.',
+    });
+
+    await createNotificationFn({
+      schoolId: 'sch-stream',
+      type: 'payment.confirmed',
+      severity: 'info',
+      title: 'Second',
+      message: 'Second payment confirmed.',
+    });
+
+    const counts = mockSseEmit.mock.calls.map((c) => c[2].unreadCount);
+    expect(counts).toEqual([7, 8]);
+  });
+
+  it('notification payload in the SSE event does not contain txHash or walletAddress', async () => {
+    await createNotificationFn({
+      schoolId: 'sch-stream',
+      type: 'payment.confirmed',
+      severity: 'info',
+      title: 'Secure',
+      message: 'No sensitive fields.',
+      metadata: { studentId: 'STU001' },
+    });
+
+    const eventPayload = mockSseEmit.mock.calls[0][2];
+    expect(eventPayload.notification).not.toHaveProperty('txHash');
+    expect(eventPayload.notification).not.toHaveProperty('walletAddress');
+  });
+
+  it('still creates the notification even when SSE emit throws', async () => {
+    mockSseEmit.mockImplementation(() => { throw new Error('Redis down'); });
+
+    const result = await createNotificationFn({
+      schoolId: 'sch-stream',
+      type: 'payment.failed',
+      severity: 'warning',
+      title: 'Failed',
+      message: 'Payment failed.',
+    });
+
+    // createNotification should resolve with the notification document
+    // regardless of SSE delivery failures.
+    expect(result).toMatchObject({ _id: 'n-stream-1', type: 'payment.confirmed' });
+  });
+});
+
 // ── notificationController response shape ────────────────────────────────────
 
 describe('notificationController', () => {
