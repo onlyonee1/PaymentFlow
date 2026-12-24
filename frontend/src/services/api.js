@@ -129,9 +129,6 @@ export const getStudents = (cursor = null, limit = 20, { search, status, classNa
 export const getStudent = (studentId, { signal } = {}) => api.get(`/students/${studentId}`, { signal });
 export const getPublicStudent = (studentId, config) =>
   api.get(`/students/public/${encodeURIComponent(studentId)}`, config);
-export const bulkImportStudents = (formData, config) => api.post("/students/bulk", formData, config);
-export const getStudentImportStatus = (jobId, signal) =>
-  api.get(`/students/import/${encodeURIComponent(jobId)}`, { signal });
 export const registerStudent = (data) => api.post("/students", data);
 export const updateStudent = (studentId, data) => api.put(`/students/${studentId}`, data);
 // Payment endpoints — also available as a typed client via ./paymentApiClient
@@ -156,9 +153,6 @@ export const verifyPayment = (txHash, idempotencyKey, schoolSlug) =>
 export const syncPayments = () => api.post("/payments/sync");
 export const getSyncStatus = ({ signal } = {}) => api.get("/payments/sync/status", { signal });
 export const getFeeStructures = ({ signal, ...params } = {}) => api.get("/fees", { signal, params });
-const versionHeaders = version => version == null ? {} : {
-  headers: { "If-Match": /^\d+$/.test(version) ? `"${version}"` : version },
-};
 export const createFeeStructure = (data) => api.post("/fees", data);
 export const getFeeByClass = (className) => api.get(`/fees/${className}`);
 export const deleteFeeStructure = (className) => api.delete(`/fees/${encodeURIComponent(className)}`);
@@ -214,12 +208,8 @@ export const deleteFeeAdjustmentRule = (id, schoolId) =>
 export const getSchool = (slug) => api.get(`/schools/${slug}`);
 export const updateSchool = (slug, data, version) =>
   api.patch(`/schools/${slug}`, data, versionHeaders(version));
-export const getOnboardingProgress = ({ signal } = {}) =>
-  api.get("/schools/me/onboarding", { signal });
-export const updateOnboardingProgress = (data) =>
-  api.patch("/schools/me/onboarding", data);
 export const updateFeeStructure = (className, data, version) =>
-  api.put(`/fees/${encodeURIComponent(className)}`, { ...data, className }, versionHeaders(version));
+  api.put(`/fees/${encodeURIComponent(className)}`, data, versionHeaders(version));
 
 // Payment plans
 export const createPaymentPlan = (studentId, data) =>

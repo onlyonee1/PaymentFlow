@@ -1,18 +1,32 @@
 import { useTableDensity, DENSITY_LEVELS } from "../hooks/useTableDensity";
 
 /**
- * DataTable — #361
+ * DataTable — #361, updated for #867 (keyboard table a11y)
  *
  * A standardised data table with:
  *   - Three density levels (compact / default / comfortable)
  *   - Column priority system for responsive hiding
  *   - Density toggle toolbar
+ *   - Sortable columns: pass `sortKey`, `sortDir`, and `onSort` props to enable
+ *     keyboard-navigable sort headers with aria-sort state announcements
  *   - Consistent padding, font size and row height across the platform
  *
  * Column priority system:
  *   1 — Always visible
  *   2 — Hidden at ≤ 768 px (tablet)
  *   3 — Hidden at ≤ 480 px (mobile)
+ *
+ * Sortable column usage:
+ *   <DataTable
+ *     sortKey="date"
+ *     sortDir="desc"
+ *     onSort={(key) => handleSort(key)}
+ *     columns={[
+ *       { key: "date", header: "Date", sortable: true, priority: 1 },
+ *       ...
+ *     ]}
+ *     ...
+ *   />
  *
  * Usage:
  *   <DataTable
@@ -33,7 +47,7 @@ import { useTableDensity, DENSITY_LEVELS } from "../hooks/useTableDensity";
  *
  * @param {object}   props
  * @param {string}   [props.tableId]           - Per-table density scope
- * @param {object[]} props.columns             - Column definitions (key, header, priority, style, align)
+ * @param {object[]} props.columns             - Column definitions (key, header, priority, style, align, sortable)
  * @param {object[]} props.rows                - Row data array
  * @param {Function} props.renderCell          - (row, column, rowIndex) => ReactNode
  * @param {Function} [props.getRowKey]         - (row, index) => string key (defaults to index)
@@ -42,6 +56,9 @@ import { useTableDensity, DENSITY_LEVELS } from "../hooks/useTableDensity";
  * @param {boolean}  [props.showCaption]       - Make caption visible
  * @param {string}   [props.emptyMessage]      - Message when rows is empty
  * @param {object}   [props.style]             - Extra style on the wrapper div
+ * @param {string}   [props.sortKey]           - Key of the currently sorted column
+ * @param {string}   [props.sortDir]           - "asc" | "desc"
+ * @param {Function} [props.onSort]            - (columnKey: string) => void — called when a sortable header is activated
  */
 export default function DataTable({
   tableId,
@@ -54,6 +71,9 @@ export default function DataTable({
   showCaption = false,
   emptyMessage = "No data available.",
   style,
+  sortKey,
+  sortDir,
+  onSort,
 }) {
   const { density, setDensity, rowHeight, cellPadding, fontSize } = useTableDensity(tableId);
 
@@ -84,27 +104,60 @@ export default function DataTable({
 
           <thead>
             <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  scope="col"
-                  data-priority={col.priority ?? 1}
-                  style={{
-                    height:      rowHeight,
-                    padding:     cellPadding,
-                    textAlign:   col.align || "left",
-                    fontWeight:  600,
-                    fontSize:    "0.8rem",
-                    color:       "var(--text-muted)",
-                    whiteSpace:  "nowrap",
-                    borderBottom:"1px solid var(--border)",
-                    ...getResponsiveStyle(col.priority),
-                    ...col.style,
-                  }}
-                >
-                  {col.header}
-                </th>
-              ))}
+              {columns.map((col) => {
+                const isSortable = col.sortable && onSort;
+                const isCurrentSort = isSortable && sortKey === col.key;
+                // aria-sort value: "ascending" | "descending" | "none"
+                const ariaSortValue = isCurrentSort
+                  ? (sortDir === "asc" ? "ascending" : "descending")
+                  : (isSortable ? "none" : undefined);
+
+                return (
+                  <th
+                    key={col.key}
+                    scope="col"
+                    data-priority={col.priority ?? 1}
+                    aria-sort={ariaSortValue}
+                    style={{
+                      height:      rowHeight,
+                      padding:     cellPadding,
+                      textAlign:   col.align || "left",
+                      fontWeight:  600,
+                      fontSize:    "0.8rem",
+                      color:       "var(--text-muted)",
+                      whiteSpace:  "nowrap",
+                      borderBottom:"1px solid var(--border)",
+                      // Sortable headers get a pointer cursor to signal interactivity
+                      cursor: isSortable ? "pointer" : undefined,
+                      userSelect: isSortable ? "none" : undefined,
+                      ...getResponsiveStyle(col.priority),
+                      ...col.style,
+                    }}
+                    onClick={isSortable ? () => onSort(col.key) : undefined}
+                    onKeyDown={
+                      isSortable
+                        ? (e) => {
+                            // Enter or Space activates the sort (WCAG 2.1 SC 2.1.1)
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSort(col.key);
+                            }
+                          }
+                        : undefined
+                    }
+                    tabIndex={isSortable ? 0 : undefined}
+                    role={isSortable ? "columnheader" : undefined}
+                  >
+                    {col.header}
+                    {/* Direction indicator — hidden from AT since aria-sort carries the meaning */}
+                    {isCurrentSort && (
+                      <span aria-hidden="true" style={{ marginLeft: "0.3rem", fontSize: "0.7em" }}>
+                        {sortDir === "asc" ? "↑" : "↓"}
+                      </span>
+                    )}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
 

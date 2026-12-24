@@ -675,6 +675,31 @@ table.data-table {
 .data-table .col-name { font-weight: 600; }
 .data-table .col-muted { color: var(--text-muted); font-size: 0.8125rem; }
 
+/* ── Keyboard focus rings for table row action buttons (issue #867) ───────── *
+ * Row action buttons (delete, view receipt, open dispute, adjust) must have   *
+ * a clearly visible focus indicator so keyboard-only users can tell which     *
+ * control is active. The global :focus-visible reset alone is not specific    *
+ * enough here because btn-ghost has a transparent background.                 */
+.data-table td .btn:focus-visible,
+.data-table td button:focus-visible {
+  outline: 2px solid var(--accent, #059669);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+/* Sortable column headers — focus ring so keyboard users can Tab to them */
+.data-table thead th[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent, #059669);
+  outline-offset: -2px;
+}
+
+/* Sort button inside th — same treatment as row-action buttons */
+.data-table thead .sort-btn:focus-visible {
+  outline: 2px solid var(--accent, #059669);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 /* ══════════════════════════════════════════════════════════
    BUTTONS
 ══════════════════════════════════════════════════════════ */

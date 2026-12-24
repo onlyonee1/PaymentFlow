@@ -326,22 +326,27 @@ export default function FeeHistoryPage() {
               <table className="data-table" aria-label="Fee history">
                 <thead>
                   <tr>
-                    <th>
-                      Date
+                    {/* aria-sort tells screen readers the current sort direction
+                        and signals that this column is interactive/sortable.   */}
+                    <th
+                      scope="col"
+                      aria-sort={sortOrder === "desc" ? "descending" : "ascending"}
+                    >
                       <button
                         className="sort-btn"
                         onClick={() => setSortOrder((o) => (o === "desc" ? "asc" : "desc"))}
-                        aria-label={`Sort by date ${sortOrder === "desc" ? "ascending" : "descending"}`}
+                        aria-label={`Sort by date, currently ${sortOrder === "desc" ? "descending" : "ascending"}. Activate to sort ${sortOrder === "desc" ? "ascending" : "descending"}.`}
                       >
-                        {sortOrder === "desc" ? " ↓" : " ↑"}
+                        Date
+                        <span aria-hidden="true">{sortOrder === "desc" ? " ↓" : " ↑"}</span>
                       </button>
                     </th>
-                    <th>Category</th>
-                    <th>Amount</th>
-                    <th>Paid</th>
-                    <th>Total Paid</th>
-                    <th>Remaining</th>
-                    <th>Status</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Amount</th>
+                    <th scope="col">Paid</th>
+                    <th scope="col">Total Paid</th>
+                    <th scope="col">Remaining</th>
+                    <th scope="col">Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -352,7 +357,10 @@ export default function FeeHistoryPage() {
                       </td>
                       <td>{row.category || "—"}</td>
                       <td style={{ fontVariantNumeric: "tabular-nums" }}>{formatAmount(row.amount)}</td>
-                      <td>{row.paid ? "✓" : "✗"}</td>
+                      <td>{row.paid
+                        ? <span aria-label="Yes"><span aria-hidden="true">✓</span></span>
+                        : <span aria-label="No"><span aria-hidden="true">✗</span></span>
+                      }</td>
                       <td style={{ fontVariantNumeric: "tabular-nums" }}>
                         {row.totalPaid != null ? formatAmount(row.totalPaid) : "—"}
                       </td>
@@ -371,24 +379,37 @@ export default function FeeHistoryPage() {
             </div>
           )}
 
-          {/* Pagination */}
+          {/* Pagination — aria-live region announces page changes to screen readers */}
           {pagination && pagination.totalPages > 1 && (
             <div className="pagination-row">
-              <div className="pagination-controls">
+              {/* Hidden live region: announces current page to screen readers on change */}
+              <span
+                aria-live="polite"
+                aria-atomic="true"
+                className="sr-only"
+              >
+                {`Page ${page} of ${pagination.totalPages}`}
+              </span>
+              <div className="pagination-controls" role="navigation" aria-label="Fee history pagination">
                 <button
+                  type="button"
                   onClick={() => handlePageChange(page - 1)}
                   disabled={!pagination.hasPrev}
-                  aria-label="Previous page"
+                  aria-label={`Previous page, go to page ${page - 1} of ${pagination.totalPages}`}
                 >
                   ← Prev
                 </button>
-                <span style={{ fontSize: "0.875rem" }}>
+                <span
+                  aria-current="page"
+                  style={{ fontSize: "0.875rem" }}
+                >
                   Page {page} of {pagination.totalPages}
                 </span>
                 <button
+                  type="button"
                   onClick={() => handlePageChange(page + 1)}
                   disabled={!pagination.hasNext}
-                  aria-label="Next page"
+                  aria-label={`Next page, go to page ${page + 1} of ${pagination.totalPages}`}
                 >
                   Next →
                 </button>

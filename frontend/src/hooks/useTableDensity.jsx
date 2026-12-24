@@ -147,7 +147,18 @@ export function TableDensityProvider({ children }) {
 export function useTableDensity(tableId) {
   const ctx = useContext(TableDensityContext);
   if (!ctx) {
-    throw new Error("useTableDensity must be used inside <TableDensityProvider>");
+    // Fallback: use the default density when no provider is in the tree.
+    // This allows DataTable to render standalone (e.g. in unit tests or
+    // isolated storybook stories) without requiring a wrapper provider.
+    const level = DENSITY_LEVELS[DEFAULT_DENSITY];
+    return {
+      density:     DEFAULT_DENSITY,
+      setDensity:  () => {},
+      rowHeight:   level.rowHeight,
+      cellPadding: level.cellPadding,
+      fontSize:    level.fontSize,
+      level,
+    };
   }
 
   const densityId = ctx.getDensityFor(tableId);

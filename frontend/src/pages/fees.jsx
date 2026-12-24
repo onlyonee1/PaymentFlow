@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import {
   getFeeStructures,
   createFeeStructure,
+  updateFeeStructure,
   createFeePaymentQr,
   deleteFeeStructure,
   getSchool,
@@ -57,6 +58,12 @@ export default function FeesPage() {
   const [creating, setCreating]     = useState(false);
   const [createError, setCreateError] = useState(null);
   const [createSuccess, setCreateSuccess] = useState(false);
+
+  // Edit state (inline fee editing)
+  const [editing, setEditing]             = useState(null); // className of the fee being edited
+
+  // Preview date state — allows previewing which fees are active on a given date
+  const [previewDate, setPreviewDate]     = useState("");
 
   // Delete state
   const [pendingDelete, setPendingDelete] = useState(null);
@@ -456,6 +463,7 @@ export default function FeesPage() {
                           </button>
                         )}
                         <button
+                          type="button"
                           onClick={() => handleDeleteClick(fee)}
                           className="btn btn-sm btn-ghost"
                           style={{ color: "var(--danger, #dc2626)" }}

@@ -41,14 +41,26 @@ jest.mock('../frontend/src/i18n', () => ({
   default: { t: (key) => key },
 }));
 
-jest.mock('next/router', () => ({
-  useRouter: () => ({
+jest.mock('next/router', () => {
+  const routerState = {
     push: jest.fn(),
+    replace: jest.fn(),
+    reload: jest.fn(),
+    back: jest.fn(),
+    prefetch: jest.fn(),
     query: {},
     pathname: '/',
     route: '/',
-  }),
-}));
+    asPath: '/',
+    isReady: true,
+    isFallback: false,
+    events: { on: jest.fn(), off: jest.fn(), emit: jest.fn() },
+  };
+  return {
+    useRouter: () => routerState,
+    __routerState: routerState,
+  };
+});
 
 jest.mock('next/head', () => ({
   __esModule: true,
@@ -93,6 +105,7 @@ jest.mock('../frontend/src/components/SyncButton', () => ({
 jest.mock('../frontend/src/components/ErrorBoundary', () => ({
   __esModule: true,
   default: ({ children }) => children,
+  WidgetErrorBoundary: ({ children }) => children,
 }));
 
 jest.mock('../frontend/src/components/StudentForm', () => ({
@@ -357,6 +370,12 @@ describe('Login page — accessibility', () => {
 // Dashboard — accessibility (table and interactive controls)
 // ─────────────────────────────────────────────────────────────────────────────
 describe('Dashboard — table and controls accessibility', () => {
+  beforeEach(() => {
+    // Clear the dashboard data cache so each test issues fresh API calls.
+    const { invalidateDashboardData } = require('../frontend/src/hooks/useDashboardLoader');
+    invalidateDashboardData();
+  });
+
   it('A11Y-DB-01: renders without crashing (smoke test)', async () => {
     // Silence the console during this render (various warnings from stubs)
     const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -557,5 +576,504 @@ describe('Known accessibility exceptions (tracked)', () => {
     } finally {
       consoleSpy.mockRestore();
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Issue #867 — Table keyboard interaction scenarios
+//
+// Verifies that fee/payment tables meet the following criteria without a
+// running browser:
+//   A. Every row action button has type="button" (not defaulting to submit).
+//   B. Row action buttons have accessible labels (not icon-only without labels).
+//   C. Sortable column headers carry aria-sort so screen readers announce state.
+//   D. Sort buttons are keyboard-activatable (<button>, not click-only <div>).
+//   E. Pagination controls include an aria-live region for page announcements.
+//   F. DataTable sortable headers expose tabIndex="0" and aria-sort.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('Issue #867 — Fee table row action keyboard accessibility', () => {
+  let FeesPage;
+
+  beforeAll(() => {
+    FeesPage = require('../frontend/src/pages/fees').default;
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    api.getFeeStructures.mockResolvedValue({
+      data: {
+        data: [
+          { _id: 'fee-001', className: 'JSS1', feeAmount: 250, academicYear: '2024', description: 'Tuition', isActive: true },
+          { _id: 'fee-002', className: 'JSS2', feeAmount: 300, academicYear: '2024', description: 'Tuition', isActive: true },
+        ],
+        pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
+      },
+    });
+    api.getSchool.mockResolvedValue({ data: { name: 'Test School', classOptions: [] } });
+  });
+
+  it('A867-FT-01: all row action buttons have type="button" (prevent accidental form submit)', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(<FeesPage />);
+      await waitFor(() => expect(api.getFeeStructures).toHaveBeenCalled());
+      await act(async () => {});
+
+      // Every <button> inside a <td> (row action) must have explicit type="button"
+      const rowActionBtns = container.querySelectorAll('td button');
+      for (const btn of rowActionBtns) {
+        expect(btn.type, `Row action button "${btn.textContent?.trim()}" must have type="button"`).toBe('button');
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('A867-FT-02: all row action buttons have accessible labels', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(<FeesPage />);
+      await waitFor(() => expect(api.getFeeStructures).toHaveBeenCalled());
+      await act(async () => {});
+
+      const rowActionBtns = container.querySelectorAll('td button');
+      // Must have at least one row action button when rows are present
+      expect(rowActionBtns.length).toBeGreaterThan(0);
+
+      for (const btn of rowActionBtns) {
+        const text  = (btn.textContent || '').replace(/\s/g, '');
+        const label = btn.getAttribute('aria-label') || '';
+        expect(text.length + label.length,
+          `Row action button must have visible text or aria-label`).toBeGreaterThan(0);
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('A867-FT-03: fee table headers all have scope="col"', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const { container } = render(<FeesPage />);
+      await waitFor(() => expect(api.getFeeStructures).toHaveBeenCalled());
+      await act(async () => {});
+
+      const headers = container.querySelectorAll('table thead th');
+      expect(headers.length).toBeGreaterThan(0);
+
+      for (const th of headers) {
+        expect(th.getAttribute('scope'),
+          `<th> "${th.textContent?.trim()}" must have scope="col"`).toBe('col');
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+});
+
+describe('Issue #867 — Fee history table sort keyboard accessibility', () => {
+  beforeEach(() => {
+    // Set the router query so fee-history knows which student to load.
+    const nextRouter = require('next/router');
+    if (nextRouter.__routerState) {
+      nextRouter.__routerState.query = { studentId: 'STU-001' };
+      nextRouter.__routerState.pathname = '/fee-history';
+      nextRouter.__routerState.route = '/fee-history';
+      nextRouter.__routerState.isReady = true;
+    }
+  });
+
+  afterEach(() => {
+    // Reset router query after fee-history tests.
+    const nextRouter = require('next/router');
+    if (nextRouter.__routerState) {
+      nextRouter.__routerState.query = {};
+      nextRouter.__routerState.pathname = '/';
+      nextRouter.__routerState.route = '/';
+    }
+  });
+
+  it('A867-FH-01: sort button is a <button> element (keyboard-operable)', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    // Stub router for fee-history (no-op here — handled in beforeEach above)
+    jest.mock('next/router', () => ({
+      useRouter: () => ({
+        push: jest.fn(),
+        query: { studentId: 'STU-001' },
+        pathname: '/fee-history',
+        route: '/fee-history',
+        isReady: true,
+      }),
+    }), { virtual: false });
+
+    try {
+      // Stub the getFeeHistory call
+      if (!api.getFeeHistory) api.getFeeHistory = jest.fn();
+      api.getFeeHistory.mockResolvedValue({
+        data: {
+          history: [
+            { _id: 'h1', archivedAt: '2024-01-15T10:00:00Z', category: 'Tuition', amount: 250, paid: true, totalPaid: 250, remainingBalance: 0 },
+          ],
+          pagination: { page: 1, totalPages: 1, total: 1, hasPrev: false, hasNext: false },
+        },
+      });
+
+      const FeeHistoryPage = require('../frontend/src/pages/fee-history').default;
+      const { container } = render(<FeeHistoryPage />);
+      await waitFor(() => expect(api.getFeeHistory).toHaveBeenCalled());
+      await act(async () => {});
+
+      // The sort control must be a <button>, not a <span> or <div>
+      const sortBtns = container.querySelectorAll('.sort-btn');
+      for (const btn of sortBtns) {
+        expect(btn.tagName.toLowerCase(),
+          'Sort control must be a <button> element to be keyboard-operable').toBe('button');
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('A867-FH-02: sortable column header carries aria-sort attribute', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      if (!api.getFeeHistory) api.getFeeHistory = jest.fn();
+      api.getFeeHistory.mockResolvedValue({
+        data: {
+          history: [
+            { _id: 'h1', archivedAt: '2024-01-15T10:00:00Z', category: 'Tuition', amount: 250, paid: true, totalPaid: 250, remainingBalance: 0 },
+          ],
+          pagination: { page: 1, totalPages: 1, total: 1, hasPrev: false, hasNext: false },
+        },
+      });
+
+      const FeeHistoryPage = require('../frontend/src/pages/fee-history').default;
+      const { container } = render(<FeeHistoryPage />);
+      await waitFor(() => expect(api.getFeeHistory).toHaveBeenCalled());
+      await act(async () => {});
+
+      // The Date column header must carry aria-sort so screen readers announce direction
+      const sortHeaders = container.querySelectorAll('th[aria-sort]');
+      expect(sortHeaders.length,
+        'At least one <th> must carry aria-sort when the column is sortable').toBeGreaterThan(0);
+
+      // The value must be one of the valid aria-sort values
+      for (const th of sortHeaders) {
+        const sortVal = th.getAttribute('aria-sort');
+        expect(['ascending', 'descending', 'none', 'other'],
+          `aria-sort="${sortVal}" must be a valid value`).toContain(sortVal);
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('A867-FH-03: all fee history table headers have scope="col"', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      if (!api.getFeeHistory) api.getFeeHistory = jest.fn();
+      api.getFeeHistory.mockResolvedValue({
+        data: {
+          history: [
+            { _id: 'h1', archivedAt: '2024-01-15T10:00:00Z', category: 'Tuition', amount: 250, paid: true, totalPaid: 250, remainingBalance: 0 },
+          ],
+          pagination: { page: 1, totalPages: 1, total: 1, hasPrev: false, hasNext: false },
+        },
+      });
+
+      const FeeHistoryPage = require('../frontend/src/pages/fee-history').default;
+      const { container } = render(<FeeHistoryPage />);
+      await waitFor(() => expect(api.getFeeHistory).toHaveBeenCalled());
+      await act(async () => {});
+
+      const headers = container.querySelectorAll('table thead th');
+      expect(headers.length).toBeGreaterThan(0);
+      for (const th of headers) {
+        expect(th.getAttribute('scope'),
+          `<th> "${th.textContent?.trim()}" must have scope="col"`).toBe('col');
+      }
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+
+  it('A867-FH-04: paid cell content is screen-reader accessible (not bare symbol)', async () => {
+    const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      if (!api.getFeeHistory) api.getFeeHistory = jest.fn();
+      api.getFeeHistory.mockResolvedValue({
+        data: {
+          history: [
+            { _id: 'h1', archivedAt: '2024-01-15T10:00:00Z', category: 'Tuition', amount: 250, paid: true, totalPaid: 250, remainingBalance: 0 },
+            { _id: 'h2', archivedAt: '2024-01-10T10:00:00Z', category: 'Transport', amount: 50, paid: false, totalPaid: 0, remainingBalance: 50 },
+          ],
+          pagination: { page: 1, totalPages: 1, total: 2, hasPrev: false, hasNext: false },
+        },
+      });
+
+      const FeeHistoryPage = require('../frontend/src/pages/fee-history').default;
+      const { container } = render(<FeeHistoryPage />);
+      await waitFor(() => expect(api.getFeeHistory).toHaveBeenCalled());
+      await act(async () => {});
+
+      // Paid cells must expose an accessible text label — not just ✓ or ✗
+      // which screen readers may read as "check mark" or not at all.
+      const paidCells = container.querySelectorAll('td [aria-label]');
+      // At least one cell with aria-label must be present (the paid column cells)
+      const paidLabels = Array.from(paidCells).map(el => el.getAttribute('aria-label'));
+      expect(paidLabels.some(l => l === 'Yes' || l === 'No'),
+        'Paid column cells must have aria-label "Yes" or "No"').toBe(true);
+    } finally {
+      consoleSpy.mockRestore();
+    }
+  });
+});
+
+describe('Issue #867 — Pagination state announcements', () => {
+  it('A867-PG-01: Pagination component has aria-live region for page announcements', () => {
+    const Pagination = require('../frontend/src/components/Pagination').default;
+
+    const { container } = render(
+      <Pagination
+        page={2}
+        pages={5}
+        total={100}
+        pageSize={20}
+        onPageChange={() => {}}
+      />
+    );
+
+    // The range/page info span must have aria-live="polite" so screen readers
+    // announce the new page position after navigation.
+    const liveRegion = container.querySelector('[aria-live="polite"]');
+    expect(liveRegion,
+      'Pagination must have an aria-live="polite" region for page announcements').not.toBeNull();
+  });
+
+  it('A867-PG-02: pagination nav has aria-label', () => {
+    const Pagination = require('../frontend/src/components/Pagination').default;
+
+    const { container } = render(
+      <Pagination
+        page={1}
+        pages={3}
+        total={60}
+        pageSize={20}
+        onPageChange={() => {}}
+      />
+    );
+
+    const nav = container.querySelector('nav[aria-label]');
+    expect(nav, 'Pagination <nav> must have an aria-label').not.toBeNull();
+    expect((nav.getAttribute('aria-label') || '').length).toBeGreaterThan(0);
+  });
+
+  it('A867-PG-03: current page button has aria-current="page"', () => {
+    const Pagination = require('../frontend/src/components/Pagination').default;
+
+    const { container } = render(
+      <Pagination
+        page={2}
+        pages={5}
+        total={100}
+        pageSize={20}
+        onPageChange={() => {}}
+      />
+    );
+
+    // The current page indicator must carry aria-current="page"
+    const currentEl = container.querySelector('[aria-current="page"]');
+    expect(currentEl,
+      'Current page must be marked with aria-current="page"').not.toBeNull();
+  });
+
+  it('A867-PG-04: disabled navigation buttons are not interactive', () => {
+    const Pagination = require('../frontend/src/components/Pagination').default;
+
+    // On first page, Prev/First should be disabled.
+    const { container } = render(
+      <Pagination
+        page={1}
+        pages={3}
+        total={60}
+        pageSize={20}
+        onPageChange={() => {}}
+      />
+    );
+
+    const disabledBtns = container.querySelectorAll('button[disabled]');
+    // At least the First and Previous buttons must be disabled on page 1
+    expect(disabledBtns.length).toBeGreaterThan(0);
+    for (const btn of disabledBtns) {
+      expect(btn.disabled).toBe(true);
+    }
+  });
+});
+
+describe('Issue #867 — DataTable sortable column header accessibility', () => {
+  it('A867-DT-01: sortable column gets aria-sort="ascending" when sortDir is asc', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+
+    const columns = [
+      { key: 'date',   header: 'Date',   priority: 1, sortable: true },
+      { key: 'amount', header: 'Amount', priority: 1 },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="asc"
+        onSort={() => {}}
+      />
+    );
+
+    const dateHeader = container.querySelector('th[aria-sort]');
+    expect(dateHeader).not.toBeNull();
+    expect(dateHeader.getAttribute('aria-sort')).toBe('ascending');
+  });
+
+  it('A867-DT-02: sortable column gets aria-sort="descending" when sortDir is desc', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+
+    const columns = [
+      { key: 'date', header: 'Date', priority: 1, sortable: true },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="desc"
+        onSort={() => {}}
+      />
+    );
+
+    const dateHeader = container.querySelector('th[aria-sort]');
+    expect(dateHeader.getAttribute('aria-sort')).toBe('descending');
+  });
+
+  it('A867-DT-03: non-active sortable column gets aria-sort="none"', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+
+    const columns = [
+      { key: 'date',   header: 'Date',   priority: 1, sortable: true },
+      { key: 'amount', header: 'Amount', priority: 1, sortable: true },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="asc"
+        onSort={() => {}}
+      />
+    );
+
+    // The "amount" column is sortable but not currently sorted — must be "none"
+    const headers = container.querySelectorAll('th[aria-sort]');
+    const amountHeader = Array.from(headers).find(th => th.textContent?.includes('Amount'));
+    expect(amountHeader).not.toBeNull();
+    expect(amountHeader.getAttribute('aria-sort')).toBe('none');
+  });
+
+  it('A867-DT-04: sortable column header has tabIndex="0"', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+
+    const columns = [
+      { key: 'date', header: 'Date', priority: 1, sortable: true },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="asc"
+        onSort={() => {}}
+      />
+    );
+
+    const sortableHeader = container.querySelector('th[aria-sort]');
+    expect(sortableHeader.getAttribute('tabindex')).toBe('0');
+  });
+
+  it('A867-DT-05: non-sortable column has no tabIndex or aria-sort', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+
+    const columns = [
+      { key: 'name', header: 'Name', priority: 1 }, // not sortable
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+      />
+    );
+
+    const header = container.querySelector('th');
+    expect(header.getAttribute('aria-sort')).toBeNull();
+    expect(header.getAttribute('tabindex')).toBeNull();
+  });
+
+  it('A867-DT-06: onSort is called when Enter is pressed on sortable header', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+    const { fireEvent } = require('@testing-library/react');
+    const onSort = jest.fn();
+
+    const columns = [
+      { key: 'date', header: 'Date', priority: 1, sortable: true },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="asc"
+        onSort={onSort}
+      />
+    );
+
+    const sortableHeader = container.querySelector('th[aria-sort]');
+    fireEvent.keyDown(sortableHeader, { key: 'Enter' });
+    expect(onSort).toHaveBeenCalledWith('date');
+  });
+
+  it('A867-DT-07: onSort is called when Space is pressed on sortable header', () => {
+    const DataTable = require('../frontend/src/components/DataTable').default;
+    const { fireEvent } = require('@testing-library/react');
+    const onSort = jest.fn();
+
+    const columns = [
+      { key: 'date', header: 'Date', priority: 1, sortable: true },
+    ];
+
+    const { container } = render(
+      <DataTable
+        columns={columns}
+        rows={[]}
+        renderCell={(row, col) => row[col.key]}
+        sortKey="date"
+        sortDir="asc"
+        onSort={onSort}
+      />
+    );
+
+    const sortableHeader = container.querySelector('th[aria-sort]');
+    fireEvent.keyDown(sortableHeader, { key: ' ' });
+    expect(onSort).toHaveBeenCalledWith('date');
   });
 });

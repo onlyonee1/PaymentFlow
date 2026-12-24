@@ -299,7 +299,7 @@ export default function FeeAdjustments() {
           <div className="card-header">
             <div className="card-title">{editId ? t("feeAdjustments.editTitle") : t("feeAdjustments.newTitle")}</div>
             {editId && (
-              <button className="btn btn-sm btn-ghost" onClick={cancelEdit}>{t("actions.cancel")}</button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={cancelEdit}>{t("actions.cancel")}</button>
             )}
           </div>
           <div className="card-body">
@@ -568,15 +568,19 @@ export default function FeeAdjustments() {
                       <td>
                         <div className="fa-actions">
                           <button
+                            type="button"
                             className="btn btn-sm btn-ghost"
                             onClick={() => startEdit(rule)}
+                            aria-label={`${t("actions.edit")} ${rule.name}`}
                           >
                             {t("actions.edit")}
                           </button>
                           {rule.isActive && (
                             <button
+                              type="button"
                               className="btn btn-sm btn-danger"
                               onClick={() => handleDeactivate(rule)}
+                              aria-label={`${t("feeAdjustments.deactivate")} ${rule.name}`}
                             >
                               {t("feeAdjustments.deactivate")}
                             </button>
@@ -636,10 +640,10 @@ export default function FeeAdjustments() {
                 </div>
 
                 <div style={{ marginTop: "1rem", display: "flex", gap: "0.5rem", justifyContent: "flex-end" }}>
-                  <button className="btn btn-ghost" onClick={cancelDeactivate} disabled={deleting}>
+                  <button type="button" className="btn btn-ghost" onClick={cancelDeactivate} disabled={deleting}>
                     Cancel
                   </button>
-                  <button className="btn btn-danger" onClick={confirmDeactivate} disabled={deleting}>
+                  <button type="button" className="btn btn-danger" onClick={confirmDeactivate} disabled={deleting}>
                     {deleting ? "Deactivating…" : "Deactivate Rule"}
                   </button>
                 </div>
