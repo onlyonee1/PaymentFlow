@@ -18,6 +18,11 @@ html.light {
   --accent-hover: #047857;
   --accent-subtle: rgba(5, 150, 105, 0.1);
   --accent-ring: rgba(5, 150, 105, 0.22);
+  /* Focus ring tokens — issue #972 */
+  --focus-ring-color:  #059669;
+  --focus-ring-width:  2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-shadow: 0 0 0 4px rgba(5, 150, 105, 0.25);
   --color-primary: #4f46e5;
   --color-primary-hover: #4338ca;
 
@@ -156,6 +161,9 @@ html.dark {
   --accent-hover: #059669;
   --accent-subtle: rgba(52, 211, 153, 0.16);
   --accent-ring: rgba(52, 211, 153, 0.35);
+  /* Focus ring tokens — dark theme */
+  --focus-ring-color:  #34d399;
+  --focus-ring-shadow: 0 0 0 4px rgba(52, 211, 153, 0.3);
   --color-primary: #6366f1;
   --color-primary-hover: #818cf8;
 

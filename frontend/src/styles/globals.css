@@ -725,6 +725,13 @@ table.data-table {
 .btn:active:not(:disabled) { transform: translateY(1px) scale(0.99); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* Focus-visible for all .btn variants — issue #972 */
+.btn:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
+}
+
 .btn-primary {
   background: var(--grad-brand);
   color: #fff;
@@ -814,11 +821,16 @@ table.data-table {
   outline: none;
 }
 
+.form-input:focus-visible,
+.form-select:focus-visible,
+.form-textarea:focus-visible,
 .form-input:focus,
 .form-select:focus,
 .form-textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-ring);
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+  border-color: var(--focus-ring-color, #059669);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
 }
 
 /* Legacy fields */
@@ -834,7 +846,13 @@ table.data-table {
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.input-field:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-ring); }
+.input-field:focus,
+.input-field:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+  border-color: var(--focus-ring-color, #059669);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
+}
 .input-label { display: block; font-weight: 600; margin-bottom: 0.5rem; color: var(--text); font-size: 0.875rem; }
 
 .toolbar {
@@ -855,9 +873,12 @@ table.data-table {
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
-.toolbar input:focus, .toolbar select:focus {
+.toolbar input:focus,
+.toolbar input:focus-visible,
+.toolbar select:focus,
+.toolbar select:focus-visible {
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-ring);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
 }
 .toolbar input[type="search"] { flex: 1; min-width: 160px; max-width: 320px; }
 
@@ -987,6 +1008,11 @@ table.data-table {
   color: var(--accent);
 }
 .page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.page-btn:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
+}
 
 /* ══════════════════════════════════════════════════════════
    SKELETONS
@@ -2111,6 +2137,37 @@ html.dark textarea::placeholder { color: var(--text-subtle); }
     animation: none !important;
     transition: none !important;
   }
+}
+
+
+/* ══════════════════════════════════════════════════════════
+   FOCUS VISIBLE — GLOBAL POLICY (issue #972)
+   Never remove focus without replacement. Use :focus-visible
+   to avoid rings on mouse-click while keeping them for
+   keyboard navigation and assistive technology.
+══════════════════════════════════════════════════════════ */
+
+/* Reset browser defaults uniformly */
+*:focus {
+  outline: none;
+}
+
+/* Re-apply via :focus-visible for keyboard/AT users */
+*:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+}
+
+/* Interactive elements that suppress outline need explicit replacement */
+a:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, #059669);
+  outline-offset: var(--focus-ring-offset, 2px);
+  box-shadow: var(--focus-ring-shadow, 0 0 0 4px rgba(5, 150, 105, 0.25));
 }
 
 /* ── RTL Layout Scaffolding (Issue #603) ────────────────────────────────── */
