@@ -526,3 +526,23 @@ All protected endpoints are annotated with `security: [{ BearerAuth: [] }]` in t
 | Refresh token theft detection tests | `tests/refreshTokenTheftDetection.test.js` |
 | JWT secret validation tests | `tests/jwtSecretValidation.test.js` |
 | MFA lifecycle tests | `tests/mfaLifecycle.integration.test.js` |
+
+### Refresh replay response
+
+A consumed refresh token presented again revokes its family and produces a
+`refresh_token_reuse` warning. Account and device identifiers are keyed
+fingerprints. Correlate those fingerprints in the security logs without
+collecting tokens, IP addresses or browser strings in the event.
+
+Three distinct consumed tokens replayed for one account in a rolling 15
+minutes trigger an operator alert, revocation of all sessions and a five
+minute sign-in lock. Repeating a single token cannot trigger escalation.
+Redis serializes the decision across instances. In memory-only deployments
+the window and lock are local to the process. The security email goes to the
+account address or ADMIN_ALERT_EMAIL for the environment administrator.
+Delivery failures are logged and do not restore sessions.
+
+Investigate device changes and unexpected activity, verify the owner's
+identity through a trusted channel and arrange a password reset if needed.
+After the lock expires the owner must sign in again, including any required
+MFA. Check escalation and delivery warnings if the owner reports no email.

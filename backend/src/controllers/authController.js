@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { replayTracker, respondToReplay } = require('../services/refreshReplayService');
 const bcrypt = require('bcryptjs');
 const { isPasswordSessionCurrent } = require('../services/passwordSessionService');
 const logger = require('../utils/logger');
@@ -54,6 +55,12 @@ function hashToken(raw) {
 
 function makeRedisStore(client) {
   return {
+    replays: replayTracker(client),
+    async familyOwner(familyId) {
+      const family = await require('../models/refreshTokenFamilyModel')
+        .findOne({ familyId }).select('userId').lean();
+      return family?.userId;
+    },
     // Store token metadata keyed by SHA-256(raw token).
     async setToken(token, ttlSeconds, meta) {
       const tokenKey = `refresh:token:${hashToken(token)}`;
@@ -228,6 +235,11 @@ function makeMemoryStore() {
   function alive(entry) { return entry && Date.now() < entry.exp; }
 
   return {
+    replays: replayTracker(),
+    async familyOwner(familyId) {
+      const family = families.get(familyId);
+      return alive(family) ? family.userId : null;
+    },
     async setToken(token, ttlSeconds, meta) {
       tokens.set(hashToken(token), { meta, exp: Date.now() + ttlSeconds * 1000 });
     },
@@ -258,8 +270,8 @@ function makeMemoryStore() {
       if (!alive(e)) { consumed.delete(hashToken(token)); return null; }
       return e.familyId;
     },
-    async setTokenFamily(familyId, generation, ttlSeconds, expiresAt) {
-      families.set(familyId, { generation, exp: expiresAt ? new Date(expiresAt).getTime() : Date.now() + ttlSeconds * 1000 });
+    async setTokenFamily(familyId, generation, ttlSeconds, expiresAt, userId = null) {
+      families.set(familyId, { userId, generation, exp: expiresAt ? new Date(expiresAt).getTime() : Date.now() + ttlSeconds * 1000 });
     },
     async getTokenFamily(familyId) {
       const e = families.get(familyId);
@@ -269,7 +281,7 @@ function makeMemoryStore() {
     async delTokenFamily(familyId) { families.delete(familyId); },
     async revokeFamily(familyId, ttlSeconds) {
       revoked.set(familyId, Date.now() + ttlSeconds * 1000);
-      families.delete(familyId);
+      // Retain the owner until expiry for delayed replay attribution.
       for (const [tokenHash, entry] of tokens) {
         if (entry.meta.familyId === familyId) tokens.delete(tokenHash);
       }
@@ -437,6 +449,9 @@ function extractDeviceInfo(req) {
 // Persist a refresh token and create a session record. Returns the generated
 // refreshToken string. Throws on store write failure (#820).
 async function issueRefreshToken(store, jwtPayload, refreshTTL, req) {
+  if (await store.replays.locked(jwtPayload.userId)) {
+    throw Object.assign(new Error('Temporary sign-in lock'), { code: 'REPLAY_LOCKED' });
+  }
   const familyId  = crypto.randomBytes(16).toString('hex');
   const sessionId = crypto.randomBytes(16).toString('hex');
   const refreshToken = crypto.randomBytes(40).toString('hex');
@@ -523,6 +538,7 @@ async function handleLogin(req, res) {
     try {
       refreshToken = await issueRefreshToken(store, jwtPayload, refreshTTL, req);
     } catch (err) {
+      if (err.code === 'REPLAY_LOCKED') return res.status(429).json({ code: 'REPLAY_LOCKED', error: 'Try signing in again in five minutes.' });
       logger.error('[AuthController] Failed to persist refresh token during login', { error: err.message });
       return res.status(500).json({ error: 'Authentication service unavailable.', code: 'TOKEN_STORE_ERROR' });
     }
@@ -637,6 +653,7 @@ async function handleLogin(req, res) {
   try {
     refreshToken = await issueRefreshToken(store, jwtPayload, refreshTTL, req);
   } catch (err) {
+    if (err.code === 'REPLAY_LOCKED') return res.status(429).json({ code: 'REPLAY_LOCKED', error: 'Try signing in again in five minutes.' });
     logger.error('[AuthController] Failed to persist refresh token during login', { error: err.message });
     return res.status(500).json({ error: 'Authentication service unavailable.', code: 'TOKEN_STORE_ERROR' });
   }
@@ -687,10 +704,8 @@ async function handleRefresh(req, res) {
     // we cannot revoke anything further — just reject.
     if (familyIdToRevoke) {
       const refreshTTL = parseTTL('JWT_REFRESH_TOKEN_TTL', 30 * 86400);
-      logger.warn('[AuthController] Refresh token reuse detected — revoking family', { familyId: familyIdToRevoke });
-      await store.revokeFamily(familyIdToRevoke, refreshTTL).catch(() =>
-        logger.debug('[AuthController] revokeFamily on reuse-detection missed')
-      );
+      await respondToReplay(store, familyIdToRevoke, refreshToken, req, refreshTTL)
+        .catch(() => logger.error('Refresh replay response failed'));
       res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(0));
       return res.status(401).json({ error: 'Token reuse detected. Session revoked.', code: 'TOKEN_REUSE_DETECTED' });
     }
@@ -728,7 +743,8 @@ async function handleRefresh(req, res) {
   if (!consumedMeta) {
     const consumedFamilyId = await store.getConsumedFamily(refreshToken).catch(() => null);
     if (consumedFamilyId) {
-      await store.revokeFamily(consumedFamilyId, remainingTTL).catch(() => {});
+      await respondToReplay(store, consumedFamilyId, refreshToken, req, refreshTTL)
+        .catch(() => logger.error('Refresh replay response failed'));
       res.clearCookie(REFRESH_COOKIE, refreshCookieOptions(0));
       return res.status(401).json({ error: 'Token reuse detected. Session revoked.', code: 'TOKEN_REUSE_DETECTED' });
     }

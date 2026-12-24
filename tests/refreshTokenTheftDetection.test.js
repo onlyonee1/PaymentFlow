@@ -459,3 +459,34 @@ describe('9. No sensitive values in response bodies', () => {
     expect(typeof body.message).toBe('string');
   });
 });
+
+it('counts distinct replayed tokens, alerts once, revokes other sessions and expires the lock', async () => {
+  const { sendAdminAlert } = require('../backend/src/services/alertService');
+  sendAdminAlert.mockClear();
+  const now = Date.now();
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const other = await login();
+    const used = [];
+    for (let i = 0; i < 3; i++) {
+      const { refreshToken } = await login();
+      used.push(refreshToken);
+      await refresh(refreshToken);
+    }
+    for (let i = 0; i < 3; i++) await refresh(used[0]);
+    expect(sendAdminAlert).not.toHaveBeenCalled();
+    await refresh(used[1]);
+    await refresh(used[2]);
+    expect(sendAdminAlert).toHaveBeenCalledTimes(1);
+    expect(sendAdminAlert).toHaveBeenCalledWith('Repeated refresh token reuse', expect.objectContaining({
+      accountFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      deviceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }));
+    expect((await refresh(other.refreshToken)).newRefreshToken).toBeUndefined();
+    expect((await login()).res.status).toHaveBeenCalledWith(429);
+    clock.mockReturnValue(now + 301000);
+    expect((await login()).refreshToken).toBeTruthy();
+  } finally {
+    clock.mockRestore();
+  }
+});
