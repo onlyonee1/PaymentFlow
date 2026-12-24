@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Features
+### Documentation
 
-* **#977:** add a saved, resumable onboarding checklist with progress and unsaved-change protection
+- **Changelog automation policy (#954)**: New `docs/changelog-policy.md` documents which commit types produce entries, required formats, the promotion flow, edge cases (skipped releases, hotfixes), and a map of validation failures to fixes.
 
 ## 1.0.0 (2026-11-27)
 
