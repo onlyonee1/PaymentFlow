@@ -182,6 +182,29 @@ const en = {
     INTENT_EXPIRED: "The payment session has expired. Please start again.",
     INVALID_FEE_CATEGORY: "Invalid fee category specified.",
 
+    // Payment error taxonomy (docs/payment-error-taxonomy.md) — one catalog
+    // entry per stable backend code (#859).
+    MISSING_XDR: "The transaction envelope is required.",
+    INVALID_MEMO: "The transaction memo format is invalid.",
+    ASSET_NOT_ACCEPTED: "This school does not accept the asset used.",
+    PAYMENT_NOT_FOUND: "The requested payment was not found.",
+    INTENT_NOT_FOUND: "The payment session was not found. Please start again.",
+    UNAUTHORIZED: "Authentication is required. Please log in again.",
+    TOKEN_EXPIRED: "Your session has expired. Please log in again.",
+    FORBIDDEN: "You do not have permission to perform this action.",
+    INTENT_MISMATCH: "This payment does not belong to your school account.",
+    TENANT_ACCESS_DENIED: "Access to this school is denied.",
+    DUPLICATE_PAYMENT_INTENT: "A payment session already exists for this student.",
+    DUPLICATE_IDEMPOTENCY_KEY: "This request is already being processed. Please wait a moment.",
+    STATE_CONFLICT: "This record changed while you were working. Refresh and try again.",
+    PROVIDER_ERROR: "The payment provider failed unexpectedly. Please try again.",
+    HORIZON_ERROR: "The Stellar Horizon endpoint returned an error.",
+    TX_SUBMISSION_FAILED: "The payment could not be submitted to the Stellar network.",
+    ONCHAIN_FAILURE: "The transaction failed on the Stellar ledger.",
+    TRANSIENT_FAILURE: "A temporary error occurred. Please retry shortly.",
+    QUEUE_UNAVAILABLE: "Payment processing is temporarily unavailable. Please retry shortly.",
+    RATE_LIMITED: "Too many payment requests. Please slow down and try again.",
+
     // School errors
     DUPLICATE_SCHOOL: "A school with this name or slug already exists.",
     SCHOOL_INACTIVE: "This school account is inactive.",

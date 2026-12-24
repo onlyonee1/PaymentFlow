@@ -2,13 +2,15 @@
  * VerifyPayment — updated for Issue #352
  * Uses PaymentAlert for structured severity on payment failure messages.
  */
-import { useState, useRef } from "react";
 import { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { verifyPayment } from "../services/api";
 import { parseStellarError } from "../utils/stellarErrors";
 import { getErrorMessage } from "../utils/errorMessages";
-import { IconCheck, IconExternalLink, IconShield } from "./Icons";
+import { IconAlertTriangle, IconCheck, IconExternalLink, IconShield } from "./Icons";
+import TimestampDisplay, { DISPLAY_MODE } from "./TimestampDisplay";
+import { generateIdempotencyKey } from "../utils/idempotencyKey";
+import PaymentFailureBanner from "./PaymentFailureBanner";
 import PaymentAlert, { getSeverityForCode } from "./PaymentAlert";
 /* Suggested "what to do next" steps keyed by error code */
 const RECOVERY_STEPS = {
@@ -20,47 +22,53 @@ const RECOVERY_STEPS = {
   HORIZON_UNREACHABLE: [
     "Check your internet connection.",
     "Wait a few minutes, then retry.",
+  ],
   HORIZON_UNAVAILABLE: [
     "The Stellar network is temporarily down.",
+    "Retry once the Horizon status page reports recovery.",
+  ],
   tx_insufficient_fee: [
     "The network is congested — wait a few minutes.",
     "Retry with a higher transaction fee in your wallet.",
+  ],
   op_underfunded: [
     "Add more XLM to your wallet to cover the payment and the transaction fee.",
     "Then retry the payment.",
+  ],
   TX_FAILED: [
     "Review the transaction on Stellar Explorer.",
     "If the failure was temporary, retry verification.",
     "Contact support if the issue persists.",
+  ],
   MISSING_MEMO: [
     "Ask the sender to resend with your Student ID in the memo field.",
     "Your Student ID is required for automatic matching.",
+  ],
   UNDERPAID: [
     "Send the remaining balance to complete the fee.",
     "Use your Student ID as the memo.",
+  ],
   INVALID_DESTINATION: [
     "Ensure the payment was sent to the school's wallet address.",
     "Contact the school if unsure of the correct address.",
+  ],
 };
 const CRITICAL_STEPS = [
   "Do not retry — this requires manual intervention.",
   "Note the reference number shown below.",
   "Contact support with the reference number for assistance.",
 ];
-import { IconAlertTriangle, IconCheck, IconExternalLink, IconShield } from "./Icons";
-import TimestampDisplay from "./TimestampDisplay";
-import { generateIdempotencyKey } from "../utils/idempotencyKey";
-import TimestampDisplay, { DISPLAY_MODE } from "./TimestampDisplay";
-import PaymentFailureBanner from "./PaymentFailureBanner";
 const FEE_VALIDATION_SEVERITY = {
   valid:     null,
   overpaid:  "warning",
   underpaid: "warning",
   unknown:   "recoverable",
+};
 const FEE_VALIDATION_LABELS = {
   overpaid:  "Overpayment detected",
   underpaid: "Underpayment detected",
   unknown:   "Validation inconclusive",
+};
 
 const STATUS_BADGE = {
   valid:     { cls: "badge badge-success", key: "status.validation.valid" },
@@ -100,6 +108,7 @@ export default function VerifyPayment({ disabled = false, schoolSlug }) {
   const [error, setError]                 = useState(null); // { message, code, stellarStatusUrl }
   const [loading, setLoading]             = useState(false);
   const alertRef = useRef(null);
+  const errorRef = useRef(null);
 
   // One idempotency key per form session — generated on mount, cleared only
   // after a confirmed 2xx success. Retries reuse the same key so the backend

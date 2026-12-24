@@ -3,7 +3,7 @@ import { useState, useEffect } from "react";
 import RequireAdmin from "../components/RequireAdmin";
 import PageHero from "../components/PageHero";
 import EmptyState from "../components/EmptyState";
-import { IconAlertTriangle, IconCheck, IconX, IconPlus, IconRefresh } from "../components/Icons";
+import { IconAlertTriangle, IconCheck, IconX, IconPlus, IconRefreshCw } from "../components/Icons";
 import { useTranslation } from "react-i18next";
 import { useAbortController } from "../hooks/useAbortController";
 import { formatRelative } from "../utils/dateTime";

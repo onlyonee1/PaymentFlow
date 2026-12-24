@@ -205,3 +205,16 @@ export default function EmptyState({
     </>
   );
 }
+
+/**
+ * StandaloneEmptyState — Issue #350 companion export.
+ *
+ * Renders EmptyState outside a card/list container (page-level usage) with the
+ * same variants and props. Kept as a named export so list screens can pull
+ * both shapes from one module:
+ *
+ *   import EmptyState, { StandaloneEmptyState } from "../components/EmptyState";
+ */
+export function StandaloneEmptyState(props) {
+  return <EmptyState {...props} />;
+}

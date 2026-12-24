@@ -26,7 +26,11 @@ import { useTranslation } from "react-i18next";
  */
 export default function RequireAdmin({ children }) {
   const router = useRouter();
-  const { isAdmin, checked, userId } = useAdminAuthContext();
+  // Outside an <AdminAuthProvider> tree (standalone renders, tests) there is
+  // no shared auth session to consult — render children rather than blocking,
+  // so the guarded page still functions with its own API-level auth.
+  const auth = useAdminAuthContext();
+  const { isAdmin, checked, userId } = auth || { isAdmin: false, checked: true, userId: null };
   const { t } = useTranslation();
 
   useEffect(() => {

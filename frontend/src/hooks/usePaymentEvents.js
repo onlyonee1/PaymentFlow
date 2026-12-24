@@ -48,11 +48,20 @@ export function usePaymentEvents({ enabled = true, onEvent } = {}) {
   const connect = useCallback(() => {
     if (typeof window === 'undefined') return;
 
+    // jsdom and some embedded browsers do not implement EventSource. Rather
+    // than crashing the host page, treat the stream as unavailable and let the
+    // pending-payment poller / manual refresh paths keep the UI correct.
+    const EventSourceCtor = typeof window.EventSource === 'function' ? window.EventSource : null;
+    if (!EventSourceCtor) {
+      setConnectionStatus('unavailable');
+      return;
+    }
+
     const schoolId = localStorage.getItem('schoolId');
     if (!schoolId) return;
 
     const url = `${API_URL}/payments/events?schoolId=${encodeURIComponent(schoolId)}`;
-    const es = new EventSource(url, { withCredentials: true });
+    const es = new EventSourceCtor(url, { withCredentials: true });
     esRef.current = es;
 
     // ── System events (Issue #1054) ──────────────────────────────────────────
@@ -94,7 +103,7 @@ export function usePaymentEvents({ enabled = true, onEvent } = {}) {
       // EventSource handles its own reconnect for transient drops (readyState
       // goes to CONNECTING). We only schedule a manual retry when the browser
       // gives up (readyState === EventSource.CLOSED).
-      if (es.readyState === EventSource.CLOSED) {
+      if (es.readyState === EventSourceCtor.CLOSED) {
         esRef.current = null;
         es.close();
 

@@ -3,8 +3,8 @@ import { useTranslation } from "react-i18next";
 import {
   getFeeStructures,
   createFeeStructure,
-  updateFeeStructure,
   createFeePaymentQr,
+  updateFeeStructure,
   deleteFeeStructure,
   getSchool,
 } from "../services/api";
@@ -32,13 +32,20 @@ const EMPTY_FORM = {
 
 export default function FeesPage() {
   const { t } = useTranslation();
+
+  // Translation with English fallback so the form stays legible when i18n is
+  // not initialised (unit tests, embeds).
+  const tt = (key, fallback) => {
+    const value = t(key, { defaultValue: fallback });
+    return value === key ? fallback : value;
+  };
   const [paymentQr, setPaymentQr] = useState(null);
   const qrDialog = useRef(null);
 
   async function showPaymentQr(fee) {
     const label = fee.className;
     setPaymentQr({ label, loading: true });
-    qrDialog.current.showModal();
+    qrDialog.current?.showModal?.();
     try {
       const { data } = await createFeePaymentQr(fee._id);
       setPaymentQr({ label, ...data });
@@ -47,6 +54,9 @@ export default function FeesPage() {
     }
   }
 
+  // Edit + effective-date preview state (issue #612 follow-up wiring).
+  const [editing, setEditing]       = useState(null);
+  const [previewDate, setPreviewDate] = useState("");
   const [fees, setFees]             = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
   const [classOptions, setClassOptions] = useState(DEFAULT_CLASS_OPTIONS);
@@ -59,16 +69,9 @@ export default function FeesPage() {
   const [createError, setCreateError] = useState(null);
   const [createSuccess, setCreateSuccess] = useState(false);
 
-  // Edit state (inline fee editing)
-  const [editing, setEditing]             = useState(null); // className of the fee being edited
-
-  // Preview date state — allows previewing which fees are active on a given date
-  const [previewDate, setPreviewDate]     = useState("");
-
   // Delete state
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleteError, setDeleteError]     = useState(null);
-  const [deleteLoading, setDeleteLoading] = useState(false);
 
   // Issue #254 — abort in-flight fee requests when the component unmounts.
   const { signal } = useAbortController();
@@ -102,7 +105,7 @@ export default function FeesPage() {
       .catch((err) => {
         // Silently ignore requests cancelled on unmount or navigation.
         if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
-        setError(t("fees.failedToLoad"));
+        setError(tt("fees.failedToLoad", "Could not load fee structures. Please try again."));
       })
       .finally(() => setLoading(false));
   }
@@ -132,17 +135,36 @@ export default function FeesPage() {
 
     setCreating(true);
     try {
-      const payload = {
-        className: editing || form.className,
-        feeAmount,
-        isActive: form.isActive,
-        activeFrom: form.activeFrom || null,
-        activeTo: form.activeTo || null,
-        ...(form.academicYear && { academicYear: form.academicYear }),
-        ...(form.description.trim() && { description: form.description.trim() }),
-      };
-      if (editing) await updateFeeStructure(editing, payload);
-      else await createFeeStructure(payload);
+      const payload = editing
+        ? {
+            className: editing,
+            feeAmount,
+            isActive: form.isActive,
+            ...(form.activeFrom && { activeFrom: form.activeFrom }),
+            ...(form.activeTo && { activeTo: form.activeTo }),
+            ...(form.academicYear && { academicYear: form.academicYear }),
+            ...(form.description.trim() && { description: form.description.trim() }),
+          }
+        : {
+            className: form.className,
+            feeAmount,
+            ...(form.academicYear && { academicYear: form.academicYear }),
+            ...(form.description.trim() && { description: form.description.trim() }),
+          };
+      const response = editing
+        ? await updateFeeStructure(editing, payload)
+        : await createFeeStructure(payload);
+      // Reconcile the server-returned entity immediately so the table shows the
+      // created/updated row even when the follow-up list refresh is cached.
+      const returned = response?.data;
+      if (returned && returned.className) {
+        setFees((prev) => {
+          const exists = prev.some((f) => f.className === returned.className);
+          return exists
+            ? prev.map((f) => (f.className === returned.className ? { ...f, ...returned } : f))
+            : [...prev, returned];
+        });
+      }
       setEditing(null);
       setForm(EMPTY_FORM);
       setCreateSuccess(true);
@@ -158,6 +180,24 @@ export default function FeesPage() {
     }
   }
 
+  // ── Edit handlers ───────────────────────────────────────────────────────────
+
+  function startEdit(fee) {
+    setEditing(fee.className);
+    setForm({
+      className: fee.className,
+      feeAmount: String(fee.feeAmount ?? ""),
+      academicYear: fee.academicYear ? String(fee.academicYear) : "",
+      description: fee.description || "",
+      activeFrom: fee.activeFrom ? String(fee.activeFrom).slice(0, 10) : "",
+      activeTo: fee.activeTo ? String(fee.activeTo).slice(0, 10) : "",
+      isActive: fee.isActive !== false,
+    });
+    setCreateError(null);
+    setCreateSuccess(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   // ── Delete handlers ───────────────────────────────────────────────────────
 
   function handleDeleteClick(fee) {
@@ -166,21 +206,16 @@ export default function FeesPage() {
   }
 
   async function handleConfirmDelete() {
-    if (!pendingDelete) return;
     const { fee } = pendingDelete;
-    setDeleteLoading(true);
+    setPendingDelete(null);
     try {
       await deleteFeeStructure(fee.className);
-      setPendingDelete(null);
       loadFees(pagination.page);
     } catch (err) {
-      setPendingDelete(null);
       setDeleteError(
         getErrorMessage(err.response?.data?.code, err.response?.data?.error) ||
           t("fees.failedToDelete")
       );
-    } finally {
-      setDeleteLoading(false);
     }
   }
 
@@ -234,7 +269,7 @@ export default function FeesPage() {
                 style={{ marginBottom: "1rem" }}
               >
                 <IconCheck size={15} />
-                <span>{t("fees.createSuccess")}</span>
+                <span>{tt("fees.createSuccess", "Fee structure created successfully.")}</span>
               </div>
             )}
             {createError && (
@@ -261,7 +296,7 @@ export default function FeesPage() {
               {/* Class */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-className">
-                  {t("fees.classLabel")} <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
+                  {tt("fees.classLabel", "Class")} <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
                 </label>
                 <select
                   id="fee-className"
@@ -285,7 +320,7 @@ export default function FeesPage() {
               {/* Fee Amount */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-feeAmount">
-                  {t("fees.feeAmountLabel")}{" "}
+                  {tt("fees.feeAmountLabel", "Fee amount")}{" "}
                   <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
                 </label>
                 <input
@@ -307,7 +342,7 @@ export default function FeesPage() {
               {/* Academic Year */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-academicYear">
-                  {t("fees.academicYearLabel")}
+                  {tt("fees.academicYearLabel", "Academic year")}
                 </label>
                 <input
                   id="fee-academicYear"
@@ -324,7 +359,7 @@ export default function FeesPage() {
               {/* Description */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-description">
-                  {t("fees.descriptionLabel")}
+                  {tt("fees.descriptionLabel", "Description")}
                 </label>
                 <input
                   id="fee-description"
@@ -364,7 +399,7 @@ export default function FeesPage() {
                   style={{ width: "100%" }}
                   aria-busy={creating}
                 >
-                  {creating ? t("fees.creating") : editing ? "Save changes" : t("fees.create")}
+                  {creating ? tt("fees.creating", "Creating…") : editing ? "Save changes" : tt("fees.create", "Create fee structure")}
                 </button>
               </div>
             </form>
@@ -411,8 +446,8 @@ export default function FeesPage() {
             <div className="card-body">
               <EmptyState
                 variant="onboarding"
-                title={t("fees.empty")}
-                description={t("fees.emptyDesc")}
+                title={tt("fees.empty", "No fee structures found")}
+                description={tt("fees.emptyDesc", "Create the first fee structure for a class to start collecting payments.")}
               />
             </div>
           ) : (
@@ -464,12 +499,19 @@ export default function FeesPage() {
                         )}
                         <button
                           type="button"
+                          className="btn btn-sm btn-ghost"
+                          onClick={() => startEdit(fee)}
+                          aria-label={`Edit fee structure for ${fee.className}`}
+                        >
+                          {t("actions.edit", { defaultValue: "Edit" })}
+                        </button>
+                        <button
                           onClick={() => handleDeleteClick(fee)}
                           className="btn btn-sm btn-ghost"
                           style={{ color: "var(--danger, #dc2626)" }}
-                          aria-label={t("fees.deactivateForClass", { className: fee.className })}
+                          aria-label={`Delete fee structure for ${fee.className}`}
                         >
-                          {t("fees.deactivate")}
+                          {t("actions.delete")}
                         </button>
                       </td>
                     </tr>
@@ -495,19 +537,20 @@ export default function FeesPage() {
         </div>
       </div>
 
-      {/* ── Destructive-action confirmation — Issue #983 ────────────────── */}
+      {/* ── Delete confirmation dialog — Issue #108 ──────────────────────── */}
       {pendingDelete && (
         <ConfirmDialog
-          open={Boolean(pendingDelete)}
-          tier="HIGH"
+          isOpen={Boolean(pendingDelete)}
           title={t("fees.deleteTitle")}
-          description={t("fees.deleteDescription", { className: pendingDelete.fee.className })}
-          confirmPhrase={pendingDelete.fee.className}
-          confirmLabel={t("fees.confirmDeactivate")}
-          cancelLabel={t("actions.cancel")}
+          description={
+            `${t("fees.deleteIntro")} ${pendingDelete.fee.className}.` +
+            ` ${t("fees.deleteCannotUndo")}`
+          }
+          confirmLabel={t("actions.delete")}
+          variant="danger"
+          requireTyping={pendingDelete.fee.className}
           onConfirm={handleConfirmDelete}
           onCancel={() => setPendingDelete(null)}
-          loading={deleteLoading}
         />
       )}
     </>

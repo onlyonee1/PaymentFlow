@@ -39,6 +39,7 @@ import {
 } from "./Icons";
 import PaymentStatusTimeline from "./PaymentStatusTimeline";
 import TimestampDisplay from "./TimestampDisplay";
+import { formatDate } from "../utils/dateTime";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

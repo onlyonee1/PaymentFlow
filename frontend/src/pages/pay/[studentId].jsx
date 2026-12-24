@@ -1,15 +1,18 @@
 import Head from "next/head";
+import { useRouter } from "next/router";
 import PaymentForm from "../../components/PaymentForm";
 import VerifyPayment from "../../components/VerifyPayment";
 import { useOnlineStatus } from "../../hooks/useOnlineStatus";
 import { schoolPath } from "../../config/seo";
 import { getPublicSchools } from "../../services/publicSchools";
+import { SkeletonBlock, SkeletonDetailCard } from "../../components/Skeleton";
 import { useTranslation } from "react-i18next";
 
 // #1344 — shareable, bookmarkable payment status URL. Pre-fills the student
 // lookup from the route param instead of requiring manual re-entry.
 export default function PayFeesForStudent({ school, studentId }) {
   const { t } = useTranslation();
+  const router = useRouter();
   // Track network connectivity to disable mutation actions while offline (Issue #269).
   const { isOnline } = useOnlineStatus();
 

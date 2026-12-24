@@ -321,7 +321,7 @@ export function StatusIndicator({ status, compact }) {
   );
 }
 
-export function StatusTimeline({ payments, compact }) {
+export function StatusTimeline({ payments, compact, network = 'testnet' }) {
   if (!payments || payments.length === 0) {
     return (
       <p className="payment-status-timeline__empty" role="status">

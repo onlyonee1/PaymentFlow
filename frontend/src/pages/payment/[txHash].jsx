@@ -19,6 +19,7 @@ import {
 } from "../../components/Icons";
 import { getStudentPayments, flagDispute, initiateRefund } from "../../services/api";
 import { PAYMENT_STATUS } from "../../utils/paymentStatus";
+import { SkeletonBlock, SkeletonDetailCard } from "../../components/Skeleton";
 import ReceiptDownloadButton from "../../components/ReceiptDownloadButton";
 
 const STELLAR_EXPLORER_BASE =

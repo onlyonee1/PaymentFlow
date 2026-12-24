@@ -156,6 +156,7 @@ function MfaSetupContent() {
   const stepHeadingRef   = useRef(null);
   const liveRegionRef    = useRef(null);
   const codeInputRef     = useRef(null);
+  const errorRef         = useRef(null);
 
   /* Focus step heading on step change */
   useEffect(() => {

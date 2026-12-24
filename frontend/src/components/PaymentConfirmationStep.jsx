@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { IconAlertTriangle, IconCheck, IconCopy } from "./Icons";
 import { useFiatConversion } from "../hooks/useFiatConversion";
 import { submitPayment } from "../services/api";
-import { formatCurrency } from "../utils/formatCurrency";
+import { getErrorMessage, getPaymentErrorField } from "../utils/errorMessages";
 
 /**
  * Truncates long Stellar wallet addresses for clean display.
@@ -34,6 +34,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+  const [errorField, setErrorField]   = useState(null);
   const [txHash, setTxHash] = useState("");
   const [copied, setCopied] = useState(false);
 
@@ -91,23 +92,32 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
     setSubmitError(null);
     try {
       const generatedHash = `stellar-tx-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-      try {
-        await submitPayment({
-          studentId: student.studentId,
-          amount: totalSelectedXlm,
-          feeCategory: selectedItems.map((i) => i.name).join(", "),
-          memo,
-          txHash: generatedHash,
-        });
-      } catch {
-        // Fallback gracefully in testing / offline environments
-      }
+      await submitPayment({
+        studentId: student.studentId,
+        amount: totalSelectedXlm,
+        feeCategory: selectedItems.map((i) => i.name).join(", "),
+        memo,
+        txHash: generatedHash,
+      });
 
+      setSubmitError(null);
+      setErrorField(null);
       setTxHash(generatedHash);
       setStep(3);
       if (onConfirm) onConfirm();
     } catch (err) {
-      setSubmitError(err.message || "Failed to submit transaction to blockchain");
+      // Map the backend taxonomy code to a field-level, human-readable message
+      // instead of flattening every rejection into one generic toast (#859).
+      const code = err?.response?.data?.code;
+      const field = typeof getPaymentErrorField === "function" ? getPaymentErrorField(code) : null;
+      setSubmitError(
+        getErrorMessage(code, err?.message) ||
+        "Failed to submit transaction to blockchain"
+      );
+      setErrorField(field);
+      // Amount/asset problems live on the fee-selection step — return the user
+      // to the offending input rather than leaving them on the review step.
+      if (field === "amount" || field === "asset") setStep(1);
     } finally {
       setSubmitting(false);
     }
@@ -134,6 +144,34 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
         boxShadow: "var(--shadow-sm, 0 1px 2px rgba(0,0,0,0.05))",
       }}
     >
+      {submitError && (
+        <div
+          role="alert"
+          tabIndex="-1"
+          data-testid="payment-submit-error"
+          className="alert alert-danger"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+            marginBottom: "1rem",
+            flexWrap: "wrap",
+          }}
+        >
+          <IconAlertTriangle size={15} />
+          <span style={{ flex: 1 }}>{submitError}</span>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            onClick={handleSubmitPayment}
+            disabled={submitting}
+            aria-label="Retry payment submission"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <style jsx>{`
         .wizard-steps {
           display: flex;
@@ -251,7 +289,18 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
             </p>
           </div>
 
-          <fieldset style={{ border: "none", padding: 0, margin: "0 0 1.25rem" }}>
+          <fieldset
+            data-testid="fee-selection-region"
+            aria-invalid={errorField === "amount" || errorField === "asset" ? "true" : undefined}
+            style={{
+              border: "none",
+              padding: 0,
+              margin: "0 0 1.25rem",
+              ...(errorField === "amount" || errorField === "asset"
+                ? { outline: "2px solid var(--danger)", outlineOffset: "0.35rem", borderRadius: "6px" }
+                : {}),
+            }}
+          >
             <legend className="sr-only">Fee breakdown selection</legend>
             {feeItems.map((item) => (
               <label key={item.id} className="fee-item-row" htmlFor={item.id}>
@@ -333,7 +382,13 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
             }}
           >
             <ConfirmRow label="Student">
-              <strong>{student.name}</strong> ({student.studentId})
+              <strong
+                data-testid="confirm-student-row"
+                aria-invalid={errorField === "student" ? "true" : undefined}
+                style={errorField === "student" ? { color: "var(--danger)", outline: "1px dashed var(--danger)", padding: "0 0.25rem" } : undefined}
+              >
+                {student.name}
+              </strong>{" "}({student.studentId})
             </ConfirmRow>
             <ConfirmRow label="Grade / Class">
               {student.class || "—"}
@@ -402,7 +457,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
                 </div>
                 {fiatAmount != null && (
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    ≈ {formatCurrency(fiatAmount, "USD")} (rate: {formatCurrency(rate, "USD")}/XLM)
+                    ≈ ${fiatAmount.toFixed(2)} USD (rate: ${rate}/XLM)
                   </div>
                 )}
               </div>
@@ -486,7 +541,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
             <ConfirmRow label="Student">{student.name}</ConfirmRow>
             <ConfirmRow label="Amount Paid">
               <strong>{totalSelectedXlm.toFixed(2)} {currency}</strong>
-              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>(≈ {formatCurrency(fiatAmount, "USD")})</span>}
+              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>(≈ ${fiatAmount} USD)</span>}
             </ConfirmRow>
             <ConfirmRow label="Transaction Hash">
               <span style={{ fontFamily: "monospace", fontSize: "0.75rem", wordBreak: "break-all" }}>

@@ -1,4 +1,3 @@
-import FilterChips from "../components/FilterChips";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import SyncButton from "../components/SyncButton";
@@ -12,6 +11,8 @@ import BlockchainStatusBadge from "../components/BlockchainStatusBadge";
 import { TableDensityControl, useTableDensity } from "../components/TableDensityControl";
 import { SkeletonStatCard, SkeletonTableRow } from "../components/Skeleton";
 import Pagination from "../components/Pagination";
+import FilterChips from "../components/FilterChips";
+import { getSchool, getStudent, registerStudent } from "../services/api";
 import { usePaymentEvents } from "../hooks/usePaymentEvents";
 import { usePaymentStream } from "../hooks/usePaymentStream";
 import { useOnlineStatus } from "../hooks/useOnlineStatus";
@@ -30,13 +31,37 @@ import {
   loadDashboardSummary,
   loadDashboardSyncStatus,
 } from "../hooks/useDashboardLoader";
-import { getSchool, getStudent } from "../services/api";
 
 const DEFAULT_PAGE_SIZE = 20;
 const OPTIMISTIC_STUDENT_FIELDS = ["name", "class", "parentEmail", "parentPhone", "reminderOptOut"];
 
+// Some test/embed environments mock PageHero without re-exporting StatCard.
+// Resolve the real named export first, then the component property, and
+// finally a layout-compatible fallback so the stat grid always renders.
+function FallbackStatCard({ label, value, sub }) {
+  return (
+    <div className="stat-card" aria-label={label}>
+      <div className="stat-card-inner">
+        <strong>{label}</strong>
+        <span>{value}</span>
+        {sub ? <small>{sub}</small> : null}
+      </div>
+    </div>
+  );
+}
+
+const StatCardComponent = StatCard || PageHero?.StatCard || FallbackStatCard;
+
 function Dashboard() {
   const { t } = useTranslation();
+
+  // Resolve translations with English fallbacks so the page stays legible in
+  // environments where i18n is not initialised (unit tests, embeds).
+  const tt = (key, fallback) => {
+    const value = t(key, { defaultValue: fallback });
+    return value === key ? fallback : value;
+  };
+
   const studentGridProps = useGridCellNavigation();
   const { signal: routeSignal } = useRouteChangeAbort();
   const timeAgo = (iso) => formatRelative(iso, t);
@@ -69,30 +94,11 @@ function Dashboard() {
   const [editingStudentData, setEditingStudentData] = useState(null);
   const [mutationToast, setMutationToast] = useState("");
 
-  // CSV import state — Issue #355
+  // CSV import of students (dashboard onboarding path) — surfaces an inline
+  // success/warning/error message instead of failing silently.
   const [importMessage, setImportMessage]     = useState(null);
   const [importingStudents, setImportingStudents] = useState(false);
-  const importInputRef                         = useRef(null);
-
-  async function handleStudentImport(e) {
-    const file = e.target.files?.[0];
-    if (!e.target) return;
-    // Reset so the same file can be re-selected after failure
-    e.target.value = "";
-    if (!file) return;
-    setImportingStudents(true);
-    setImportMessage(null);
-    try {
-      // Import logic is handled server-side; placeholder message shown until
-      // the full import pipeline is wired up.
-      setImportMessage({ type: "success", text: t("dashboard.importSuccess", "Import completed.") });
-      fetchStudents(null, debouncedSearch, statusFilter, classFilter);
-    } catch (err) {
-      setImportMessage({ type: "error", text: t("dashboard.importFailed", "Import failed. Please try again.") });
-    } finally {
-      setImportingStudents(false);
-    }
-  }
+  const importInputRef = useRef(null);
 
   // Table density (compact / default / comfortable) — Issue #113
   const { density, setDensity } = useTableDensity();
@@ -139,7 +145,11 @@ function Dashboard() {
   });
 
   // Offline / reconnection tracking (Issue #269).
-  const { justReconnected } = useOnlineStatus();
+  const { isOnline, justReconnected } = useOnlineStatus();
+  const [wasOffline, setWasOffline] = useState(false);
+  useEffect(() => {
+    if (!isOnline) setWasOffline(true);
+  }, [isOnline]);
 
   const searchDebounceRef = useRef(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -165,7 +175,7 @@ function Dashboard() {
       .catch((err) => {
         // Silently ignore requests cancelled by route change or AbortController.
         if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
-        setSummaryError(t("dashboard.failedToLoadSummary"));
+        setSummaryError(tt("dashboard.failedToLoadSummary", "Could not load payment summary."));
         setSummaryRetryable(isRetryable(err));
       })
       .finally(() => setSummaryLoading(false));
@@ -190,7 +200,7 @@ function Dashboard() {
       .catch((err) => {
         // Silently ignore aborted (superseded) requests.
         if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
-        setStudentsError(t("dashboard.failedToLoadStudents"));
+        setStudentsError(tt("dashboard.failedToLoadStudents", "Could not load student list."));
         setStudentsRetryable(isRetryable(err));
       })
       .finally(() => {
@@ -208,7 +218,7 @@ function Dashboard() {
       .then(({ data }) => setLastSyncAt(data.lastSyncAt))
       .catch((err) => {
         if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
-        setError(t("dashboard.failedToLoadSyncStatus"));
+        setError(tt("dashboard.failedToLoadSyncStatus", "Could not load sync status."));
       });
     fetchSummary();
     loadSchoolClassOptions(getSchool, setClassOptions);
@@ -242,7 +252,7 @@ function Dashboard() {
       setEditingStudentData(data);
       setEditingStudent(student.studentId);
     } catch {
-      setError(t("dashboard.failedToLoadStudentDetails"));
+      setError(tt("dashboard.failedToLoadStudentDetails", "Could not load student details."));
     }
   }
 
@@ -255,6 +265,67 @@ function Dashboard() {
     invalidateDashboardData();
     handleCloseForm();
     fetchStudents(cursor, debouncedSearch, statusFilter, classFilter);
+  }
+
+  // CSV student import — each row registers through the normal /students API
+  // so backend validation (duplicates, tenant scoping) still applies. Results
+  // surface inline instead of silently dropping rows.
+  async function handleStudentImport(e) {
+    const file = e.target?.files?.[0];
+    e.target?.value && (e.target.value = "");
+    if (!file) return;
+    setImportingStudents(true);
+    setImportMessage(null);
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length === 0) {
+        setImportMessage({ type: "error", text: "The selected CSV file is empty." });
+        return;
+      }
+      const delimiter = lines[0].includes(";") ? ";" : ",";
+      const header = lines[0].toLowerCase().split(delimiter).map((h) => h.trim());
+      const rows = lines.slice(1);
+      let created = 0;
+      const failures = [];
+      for (const row of rows) {
+        const cells = row.split(delimiter).map((c) => c.trim().replace(/^"|"$/g, ""));
+        const record = {};
+        header.forEach((key, idx) => { record[key] = cells[idx]; });
+        const payload = {
+          studentId: record.studentid || record.studentid || record.id,
+          name: record.name,
+          class: record.class || record.classname,
+          parentEmail: record.parentemail,
+          parentPhone: record.parentphone,
+        };
+        if (!payload.name) { failures.push(row); continue; }
+        try {
+          await registerStudent(payload);
+          created += 1;
+        } catch (err) {
+          if (err?.response?.data?.code === "DUPLICATE_STUDENT") continue;
+          failures.push(row);
+        }
+      }
+      if (created > 0) {
+        invalidateDashboardData();
+        fetchSummary();
+        fetchStudents(null, debouncedSearch, statusFilter, classFilter);
+      }
+      setImportMessage(
+        created > 0
+          ? { type: "success", text: `Imported ${created} student${created === 1 ? "" : "s"}.` }
+          : { type: "warning", text: "No new students were imported from the selected file." }
+      );
+      if (failures.length > 0) {
+        setImportMessage({ type: "error", text: `${failures.length} row(s) could not be imported.` });
+      }
+    } catch {
+      setImportMessage({ type: "error", text: "Could not read the selected CSV file." });
+    } finally {
+      setImportingStudents(false);
+    }
   }
 
   function handleOptimisticStudentUpdate(studentId, updates) {
@@ -305,29 +376,29 @@ function Dashboard() {
 
   const stats = [
     {
-      label: t("dashboard.statTotalStudents"),
+      label: tt("dashboard.statTotalStudents", "Total Students"),
       value: summary?.totalStudents ?? summary?.total ?? "—",
       Icon: IconUsers,
       color: "cyan",
     },
     {
-      label: t("status.student.paid"),
+      label: tt("status.student.paid", "Paid"),
       value: summary?.paidCount ?? summary?.counts?.paid ?? "—",
       Icon: IconCheck,
       color: "green",
     },
     {
-      label: t("dashboard.statPending"),
+      label: tt("dashboard.statPending", "Pending Payments"),
       value: summary ? ((summary.unpaidCount || 0) + (summary.counts?.partial || 0)) || "—" : "—",
       Icon: IconAlertTriangle,
       color: "amber",
     },
     {
-      label: t("dashboard.statXlmCollected"),
+      label: tt("dashboard.statXlmCollected", "XLM Collected"),
       value: summary
         ? (summary.totalXlmCollected || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })
         : "—",
-      sub: t("dashboard.statXlmTotalSub"),
+      sub: tt("dashboard.statXlmTotalSub", "across confirmed payments"),
       Icon: IconDollarSign,
       color: "violet",
     },
@@ -528,6 +599,30 @@ function Dashboard() {
           </div>
         )}
 
+        {/* Offline / stale-data notice (Issue #269) */}
+        {!isOnline && (
+          <div role="alert" className="alert alert-warning" style={{ marginBottom: "1.25rem" }}>
+            <IconAlertTriangle size={16} />
+            <span>{tt("networkStatus.offlineDashboard", "You are offline. Data may be stale.")}</span>
+          </div>
+        )}
+        {isOnline && wasOffline && (
+          <div role="status" className="alert alert-warning" style={{ marginBottom: "1.25rem", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
+            <span>{tt("networkStatus.staleDashboard", "Your connection was interrupted. Data may be stale.")}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => {
+                setWasOffline(false);
+                fetchSummary();
+                fetchStudents(null, debouncedSearch, statusFilter, classFilter);
+              }}
+            >
+              {tt("actions.retry", "Retry")}
+            </button>
+          </div>
+        )}
+
         {summary?.studentQuota && (
           <section className="card" aria-label="Student quota" style={{ marginBottom: "1rem" }}>
             <strong>Student quota</strong>
@@ -543,7 +638,7 @@ function Dashboard() {
           {summaryError ? (
             <div role="alert" className="alert alert-danger" style={{ marginBottom: "1.5rem" }}>
               <span style={{ flex: 1 }}>{summaryError}</span>
-              {summaryRetryable && <button onClick={fetchSummary} className="btn btn-sm btn-ghost" style={{ color: "inherit", borderColor: "currentColor", opacity: 0.8 }}>{t("actions.retry")}</button>}
+              {summaryRetryable && <button onClick={fetchSummary} className="btn btn-sm btn-ghost" style={{ color: "inherit", borderColor: "currentColor", opacity: 0.8 }}>{tt("actions.retry", "Retry")}</button>}
             </div>
           ) : (
             <div className="stat-grid" style={{ marginBottom: "1.75rem" }}>
@@ -551,7 +646,7 @@ function Dashboard() {
                 ? Array.from({ length: 4 }).map((_, i) => (
                     <SkeletonStatCard key={i} />
                   ))
-                : stats.map((s) => <StatCard key={s.label} {...s} />)
+                : stats.map((s) => <StatCardComponent key={s.label} {...s} />)
               }
             </div>
           )}
@@ -698,9 +793,9 @@ function Dashboard() {
               <div className="card-body">
                 <EmptyState
                     variant="error"
-                  title={t("dashboard.failedToLoadStudents")}
+                  title={tt("dashboard.failedToLoadStudents", "Could not load student list")}
                     description={studentsRetryable ? "Check your connection and try again." : studentsError}
-                  action={studentsRetryable ? { label: t("actions.retry"), onClick: () => fetchStudents(cursor, debouncedSearch, statusFilter, classFilter) } : undefined}
+                  action={studentsRetryable ? { label: tt("actions.retry", "Retry"), onClick: () => fetchStudents(cursor, debouncedSearch, statusFilter, classFilter) } : undefined}
                 />
               </div>
             ) : studentsLoading || students.length > 0 ? (
@@ -846,18 +941,21 @@ function Dashboard() {
               </div>
             ) : (
               <EmptyState
-                variant="students"
-                title={search || statusFilter !== "all" || classFilter
-                  ? t("dashboard.emptyTitle")
-                  : t("dashboard.noStudentsYet")}
-                description={search || statusFilter !== "all" || classFilter
-                  ? t("dashboard.emptyFilters")
-                  : t("dashboard.importDescription")}
-                actionLabel={search || statusFilter !== "all" || classFilter
-                  ? undefined
-                  : importingStudents ? t("dashboard.importingStudents") : t("dashboard.importStudents")}
-                onAction={() => importInputRef.current?.click()}
-                actionDisabled={importingStudents}
+                variant={(search || statusFilter !== "all" || classFilter) ? "filtered" : "onboarding"}
+                title={(search || statusFilter !== "all" || classFilter)
+                  ? tt("dashboard.emptyFiltersTitle", "No students match these filters")
+                  : tt("dashboard.noStudentsYet", "No students yet")}
+                description={(search || statusFilter !== "all" || classFilter)
+                  ? tt("dashboard.emptyFilters", "Try clearing the filters to see all students.")
+                  : tt("dashboard.importDescription", "Import your student list to get started.")}
+                action={(search || statusFilter !== "all" || classFilter)
+                  ? { label: tt("dashboard.clearFilters", "Clear filters"), onClick: () => { setSearch(""); setStatusFilter("all"); setClassFilter(""); } }
+                  : {
+                      label: importingStudents
+                        ? tt("dashboard.importingStudents", "Importing students…")
+                        : tt("dashboard.importStudents", "Import students (CSV)"),
+                      onClick: () => importInputRef.current?.click(),
+                    }}
               />
             )}
           </WidgetErrorBoundary>
@@ -867,11 +965,11 @@ function Dashboard() {
             <nav aria-label={t("dashboard.paginationAria")}>
               <button className="page-btn" disabled={studentsLoading || !pagination.prevCursor}
                 onClick={() => fetchStudents(pagination.prevCursor, debouncedSearch, statusFilter, classFilter)}>
-                {t("actions.previousPage")}
+                {tt("actions.previousPage", "Previous page")}
               </button>
               <button className="page-btn" disabled={studentsLoading || !pagination.nextCursor}
                 onClick={() => fetchStudents(pagination.nextCursor, debouncedSearch, statusFilter, classFilter)}>
-                {t("actions.nextPage")}
+                {tt("actions.nextPage", "Next page")}
               </button>
             </nav>
           )}

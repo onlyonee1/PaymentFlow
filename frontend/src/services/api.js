@@ -131,6 +131,10 @@ export const getPublicStudent = (studentId, config) =>
   api.get(`/students/public/${encodeURIComponent(studentId)}`, config);
 export const registerStudent = (data) => api.post("/students", data);
 export const updateStudent = (studentId, data) => api.put(`/students/${studentId}`, data);
+
+// Streaming CSV student bulk import (dashboard / bulk-import page).
+export const bulkImportStudents = (formData) =>
+  api.post("/students/bulk", formData, { headers: { "Content-Type": "multipart/form-data" } });
 // Payment endpoints — also available as a typed client via ./paymentApiClient
 export const getPaymentSummary = ({ signal } = {}) => api.get("/payments/summary", { signal });
 export const createPaymentIntent = (studentId, { signal } = {}) =>
@@ -139,6 +143,10 @@ export const createPaymentIntent = (studentId, { signal } = {}) =>
     headers: { "Idempotency-Key": globalThis.crypto.randomUUID() },
   });
 export const getPaymentInstructions = (studentId, { signal } = {}) => api.get(`/payments/instructions/${studentId}`, { signal });
+// Direct payment submission used by the multi-step payment wizard (#600/#859).
+// The backend returns the taxonomy error code (AMOUNT_TOO_LOW, UNSUPPORTED_ASSET, …)
+// that the frontend maps to a field-level validation message.
+export const submitPayment = (data) => api.post("/payments", data);
 export const getStudentPayments = (studentId, { signal } = {}) => api.get(`/payments/${studentId}`, { signal });
 export const getStudentBalance  = (studentId, { signal } = {}) => api.get(`/payments/balance/${studentId}`, { signal });
 export const verifyPayment = (txHash, idempotencyKey, schoolSlug) =>
@@ -153,9 +161,21 @@ export const verifyPayment = (txHash, idempotencyKey, schoolSlug) =>
 export const syncPayments = () => api.post("/payments/sync");
 export const getSyncStatus = ({ signal } = {}) => api.get("/payments/sync/status", { signal });
 export const getFeeStructures = ({ signal, ...params } = {}) => api.get("/fees", { signal, params });
+export const updateFeeStructure = (className, data, version) =>
+  api.put(`/fees/${encodeURIComponent(className)}`, { ...data, className }, versionHeaders(version));
 export const createFeeStructure = (data) => api.post("/fees", data);
 export const getFeeByClass = (className) => api.get(`/fees/${className}`);
+// Signed, expiring parent-facing payment QR for a fee structure.
+export const createFeePaymentQr = (feeId) => api.post(`/fees/${feeId}/qr`);
 export const deleteFeeStructure = (className) => api.delete(`/fees/${encodeURIComponent(className)}`);
+
+// Build optimistic-concurrency headers for school/fee-structure updates.
+// The backend rejects stale writes with STATE_CONFLICT (409) when the supplied
+// version no longer matches the stored document's version.
+function versionHeaders(version) {
+  if (version === undefined || version === null) return {};
+  return { headers: { "If-Match": String(version) } };
+}
 
 // Reports
 export const getReport = (params = {}) => api.get("/reports", { params });
@@ -208,8 +228,6 @@ export const deleteFeeAdjustmentRule = (id, schoolId) =>
 export const getSchool = (slug) => api.get(`/schools/${slug}`);
 export const updateSchool = (slug, data, version) =>
   api.patch(`/schools/${slug}`, data, versionHeaders(version));
-export const updateFeeStructure = (className, data, version) =>
-  api.put(`/fees/${encodeURIComponent(className)}`, data, versionHeaders(version));
 
 // Payment plans
 export const createPaymentPlan = (studentId, data) =>

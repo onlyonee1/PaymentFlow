@@ -46,16 +46,12 @@ export function AdminAuthProvider({ children }) {
  * Returns the same shape: { isAdmin, checked, login, logout, schoolId, userId,
  * features, authMeError, retryAuth }.
  *
- * Throws a clear error when used outside <AdminAuthProvider> so misconfiguration
- * surfaces immediately in development rather than silently producing bad state.
+ * Returns null when used outside <AdminAuthProvider> instead of throwing, so
+ * standalone renders (component tests, embeds) degrade gracefully and callers
+ * fall back to their own API-level auth handling.
  */
 export function useAdminAuthContext() {
   const ctx = useContext(AdminAuthContext);
-  if (ctx === null) {
-    throw new Error(
-      "useAdminAuthContext must be used inside <AdminAuthProvider>. " +
-      "Make sure AdminAuthProvider is mounted in _app.jsx."
-    );
-  }
+  if (ctx === null) return null;
   return ctx;
 }

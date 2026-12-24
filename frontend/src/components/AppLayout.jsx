@@ -11,6 +11,7 @@ import {
   IconLayers,
   IconFileText,
   IconMessageCircle,
+  IconUsers,
   IconDollarSign,
   IconShield,
   IconTrendingUp,

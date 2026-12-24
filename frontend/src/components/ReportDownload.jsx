@@ -1,81 +1,23 @@
-import { useState, useEffect, useCallback } from "react";
-import { getReport } from "../services/api";
-import { getReportCsvUrl } from "../services/api";
+import { useState, useEffect, useRef } from "react";
+import { getReport, getReportCsvUrl } from "../services/api";
 import { getErrorMessage } from "../utils/errorMessages";
-import { getServerFilename } from "../utils/downloadBlob";
+import { isRetryable } from "../utils/retryClassification";
+import { formatTimestamp, DISPLAY_MODE } from "../utils/dateTime";
+import { downloadFile } from "../utils/downloadBlob";
 import {
   IconCalendar, IconDownload, IconBarChart, IconAlertTriangle,
   IconCheck, IconTrendingUp, IconClock, IconX,
 } from "./Icons";
 import PageHero, { StatCard } from "./PageHero";
-import { StandaloneEmptyState } from "./EmptyState";
+import EmptyState, { StandaloneEmptyState } from "./EmptyState";
+import useGridCellNavigation from "../hooks/useGridCellNavigation";
 import { useTranslation } from "react-i18next";
-import { formatTimestamp, formatRelative, DISPLAY_MODE, getBrowserTimeZone } from "../utils/dateTime";
-import TimestampDisplay from "./TimestampDisplay";
-
-// IANA timezone options for the session display control.
-const COMMON_TIMEZONES = [
-  { label: "UTC",                    value: "UTC" },
-  { label: "Africa/Lagos (WAT)",     value: "Africa/Lagos" },
-  { label: "Africa/Nairobi (EAT)",   value: "Africa/Nairobi" },
-  { label: "Africa/Accra (GMT)",     value: "Africa/Accra" },
-  { label: "Europe/London (GMT/BST)",value: "Europe/London" },
-  { label: "Europe/Paris (CET/CEST)",value: "Europe/Paris" },
-  { label: "America/New_York (ET)",  value: "America/New_York" },
-  { label: "America/Chicago (CT)",   value: "America/Chicago" },
-  { label: "America/Los_Angeles (PT)", value: "America/Los_Angeles" },
-  { label: "Asia/Dubai (GST)",       value: "Asia/Dubai" },
-  { label: "Asia/Singapore (SGT)",   value: "Asia/Singapore" },
-  { label: "Asia/Tokyo (JST)",       value: "Asia/Tokyo" },
-  { label: "Australia/Sydney (AEST)",value: "Australia/Sydney" },
-];
-
-const SESSION_TZ_KEY = "report_display_timezone";
-
-/** Persist the selected timezone in sessionStorage. */
-function saveSessionTimezone(tz) {
-  try { sessionStorage.setItem(SESSION_TZ_KEY, tz); } catch (_) {}
-}
-
-/** Retrieve the persisted timezone, falling back to browser default. */
-function loadSessionTimezone() {
-  try {
-    return sessionStorage.getItem(SESSION_TZ_KEY) || getBrowserTimeZone();
-  } catch (_) {
-    return getBrowserTimeZone();
-  }
-}
-
-/**
- * Render an absolute timestamp with a timezone label.
- * When `isoString` is provided alongside a relative representation, shows the
- * absolute value as a tooltip on hover (title attribute) so finance staff can
- * always retrieve the precise wall-clock time.
- */
-function LabeledTimestamp({ iso, timezone, relative = false }) {
-  const { t } = useTranslation();
-  const absResult = formatTimestamp(iso, { mode: DISPLAY_MODE.LOCAL, timeZone: timezone });
-  const absText   = absResult.iso
-    ? `${absResult.formatted}${absResult.label ? " " + absResult.label : ""}`
-    : "—";
-
-  if (relative && absResult.iso) {
-    const relText = formatRelative(iso, t);
-    return (
-      <span title={absText} style={{ cursor: "help", borderBottom: "1px dotted var(--text-muted)" }}>
-        {relText}
-      </span>
-    );
-  }
-  return (
-    <time dateTime={absResult.iso || undefined} title={absResult.iso ? undefined : undefined}>
-      {absText}
-    </time>
-  );
-}
+import { useReportExport } from "../hooks/useReportExport";
+import { SkeletonDetailCard } from "./Skeleton";
 
 export default function ReportDownload() {
   const { t } = useTranslation();
+  const { addJob, updateProgress, completeJob, failJob } = useReportExport();
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate]     = useState("");
   const [className, setClassName] = useState("");
@@ -83,22 +25,24 @@ export default function ReportDownload() {
   const [paymentStatus, setPaymentStatus] = useState("");
   const [report, setReport]       = useState(null);
   const [error, setError]         = useState("");
+  const [errorRetryable, setErrorRetryable] = useState(false);
+  const [errorOperation, setErrorOperation] = useState(null);
   const [loading, setLoading]     = useState(false);
   const [csvLoading, setCsvLoading] = useState(false);
+  const [downloadStatus, setDownloadStatus] = useState("");
   const [reportHistory, setReportHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const downloadAbortRef = useRef(null);
 
-  // #978 — session display timezone control with persisted default.
-  const [displayTimezone, setDisplayTimezone] = useState(() => loadSessionTimezone());
-
-  function handleTimezoneChange(e) {
-    const tz = e.target.value;
-    setDisplayTimezone(tz);
-    saveSessionTimezone(tz);
-  }
+  // Keyboard-navigable grid props — one per interactive table (history, class,
+  // daily) so arrow-key navigation works independently in each grid.
+  const historyGridProps = useGridCellNavigation();
+  const classGridProps   = useGridCellNavigation();
+  const dailyGridProps   = useGridCellNavigation();
 
   useEffect(() => {
-    loadReportHistory();
+    loadReportHistory().finally(() => setHistoryLoaded(true));
   }, []);
 
   async function loadReportHistory() {
@@ -128,8 +72,10 @@ export default function ReportDownload() {
   }
 
   async function handleGenerate(e) {
-    e.preventDefault();
+    e?.preventDefault();
     setError(""); setReport(null); setLoading(true);
+    setErrorRetryable(false);
+    setErrorOperation(null);
     try {
       const params = {};
       if (startDate) params.startDate = startDate;
@@ -141,6 +87,8 @@ export default function ReportDownload() {
       setReport(data);
       saveReportToHistory(data, params);
     } catch (err) {
+      setErrorRetryable(isRetryable(err));
+      setErrorOperation("report");
       setError(
         getErrorMessage(err.response?.data?.code, err.response?.data?.error) ||
         t("reports.failedGenerate")
@@ -158,47 +106,79 @@ export default function ReportDownload() {
     if (studentId) params.studentId = studentId;
     if (paymentStatus) params.paymentStatus = paymentStatus;
 
-    // Clear any previous error before starting a new download.
-    setError("");
+    // Build a human-readable label for the tray job
+    const label = startDate && endDate
+      ? `Report ${startDate} → ${endDate}`
+      : className
+      ? `Report — ${className}`
+      : "Report export";
+
+    const filename = fallbackFilename;
+
+    const jobId = addJob({ label });
 
     try {
       setCsvLoading(true);
-      const url = getReportCsvUrl(params);
-      const response = await fetch(url, {
+      const days = startDate && endDate
+        ? Math.ceil((new Date(endDate) - new Date(startDate)) / 86400000) + 1
+        : Number.POSITIVE_INFINITY;
+
+      if (days < 30) {
+        downloadFile(reportUrl, fallbackFilename);
+        return;
+      }
+
+      const controller = new AbortController();
+      downloadAbortRef.current = controller;
+      setDownloadStatus("Starting report generation...");
+      const response = await fetch(`${reportUrl}&async=true`, {
         credentials: "include",
-        headers: { format: "csv" },
+        signal: controller.signal,
       });
-      if (!response.ok) throw new Error(t("reports.downloadError"));
+      if (!response.ok) {
+        throw Object.assign(new Error(t("reports.downloadError")), {
+          response: { status: response.status },
+        });
+      }
       const blob = await response.blob();
-
-      // Prefer the server-supplied filename from Content-Disposition; fall
-      // back to a locally-derived name that includes the selected date range
-      // and display timezone so the filename is unambiguous.
-      const tzSuffix = displayTimezone.replace(/\//g, "-");
-      const fallbackFilename =
-        startDate && endDate
-          ? `report-${startDate}_to_${endDate}_${tzSuffix}.csv`
-          : `report-all-time_${tzSuffix}.csv`;
-      const filename = getServerFilename(response, fallbackFilename);
-
-      // Create a temporary anchor element to trigger the browser download
-      // dialogue.  The object URL is revoked immediately after the click so
-      // it does not linger in memory.
       const blobUrl = URL.createObjectURL(blob);
+
+      // Notify the tray that the export is ready
+      completeJob({ id: jobId, blobUrl, filename });
+
+      // Also trigger the download immediately for users already on this page
       const a = document.createElement("a");
       a.href = blobUrl;
       a.download = filename;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      // Surface an actionable message and ensure no stale loading state remains.
+      failJob({ id: jobId, error: err.message || t("reports.failedCsvUnknown") });
       setError(t("reports.failedCsvPrefix") + (err.message || t("reports.failedCsvUnknown")));
     } finally {
+      downloadAbortRef.current = null;
       setCsvLoading(false);
     }
   }
+
+  function cancelCsvDownload() {
+    downloadAbortRef.current?.abort();
+  }
+
+  // CSV export target + filename derived from the current filters. Kept derived
+  // (not inside handleCsv) so retry paths reuse exactly the same URL/name.
+  const csvParams = {
+    ...(startDate && { startDate }),
+    ...(endDate && { endDate }),
+    ...(className && { className }),
+    ...(studentId && { studentId }),
+    ...(paymentStatus && { paymentStatus }),
+  };
+  const reportUrl = getReportCsvUrl(csvParams);
+  const fallbackFilename = startDate && endDate
+    ? `report-${startDate}_to_${endDate}.csv`
+    : "report-all-time.csv";
 
   const TABLE_COLS = [
     { key: "date",               label: "reports.colDate" },
@@ -219,7 +199,7 @@ export default function ReportDownload() {
       />
 
       {/* Filter form */}
-      <div className="card" style={{ marginBottom: "1.5rem" }}>
+      <div className="card" id="report-filters" style={{ marginBottom: "1.5rem" }}>
         <div className="card-header">
           <div className="card-title" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <IconCalendar size={16} /> {t("reports.filtersTitle")}
@@ -228,21 +208,21 @@ export default function ReportDownload() {
         <div className="card-body">
           <form onSubmit={handleGenerate} style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "flex-end" }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">{t("reports.startDate") || "Start Date"}</label>
+              <label className="form-label" htmlFor="report-start-date">Start Date</label>
               <input
+                id="report-start-date"
                 type="date"
                 className="form-input"
-                style={{ width: "auto" }}
                 value={startDate}
                 onChange={e => setStartDate(e.target.value)}
               />
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">{t("reports.endDate") || "End Date"}</label>
+              <label className="form-label" htmlFor="report-end-date">End Date</label>
               <input
+                id="report-end-date"
                 type="date"
                 className="form-input"
-                style={{ width: "auto" }}
                 value={endDate}
                 onChange={e => setEndDate(e.target.value)}
               />
@@ -285,24 +265,6 @@ export default function ReportDownload() {
                 <option value="pending">{t("status.payment.PENDING")}</option>
               </select>
             </div>
-            {/* #978 — Display timezone control with session-persisted default */}
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" htmlFor="report-tz-select">
-                {t("reports.displayTimezone", "Display timezone")}
-              </label>
-              <select
-                id="report-tz-select"
-                className="form-input"
-                style={{ width: "auto" }}
-                value={displayTimezone}
-                onChange={handleTimezoneChange}
-                aria-label={t("reports.displayTimezone", "Display timezone")}
-              >
-                {COMMON_TIMEZONES.map(tz => (
-                  <option key={tz.value} value={tz.value}>{tz.label}</option>
-                ))}
-              </select>
-            </div>
             <button type="submit" disabled={loading} className="btn btn-primary" style={{ alignSelf: "flex-end" }}>
               {loading ? "Generating..." : t("reports.generateReport")}
             </button>
@@ -322,20 +284,105 @@ export default function ReportDownload() {
 
       {error && (
         <div style={{ marginBottom: "1.5rem" }}>
+          <div role="alert" className="alert alert-danger" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <IconAlertTriangle size={15} />
+            <span style={{ flex: 1 }}>{error}</span>
+            {errorRetryable && (
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => (errorOperation === "csv" ? handleCsv() : handleGenerate())}
+              >
+                {t("actions.retry")}
+              </button>
+            )}
+          </div>
           <StandaloneEmptyState
             variant="error"
             title={t("reports.failedGenerate")}
             description={error}
-            action={{ label: t("actions.retry"), onClick: (e) => handleGenerate(e) }}
+            action={errorRetryable ? {
+              label: t("actions.retry"),
+              onClick: () => errorOperation === "csv" ? handleCsv() : handleGenerate(),
+            } : undefined}
           />
         </div>
       )}
 
       {loading && !report && (
-        <div className="card" style={{ marginBottom: "1.5rem" }}>
-          <StandaloneEmptyState
-            variant="loading"
+        <div role="status" aria-live="polite" aria-busy="true" aria-label="Loading..." style={{ marginBottom: "1.5rem" }}>
+          <div className="stat-grid" style={{ marginBottom: "1rem" }}>
+            {[0, 1, 2, 3].map((index) => <StatCard key={index} label=" " value=" " />)}
+          </div>
+          <SkeletonDetailCard rows={5} />
+        </div>
+      )}
+
+      {!report && !error && historyLoaded && reportHistory.length === 0 && (
+        <div className="card">
+          <EmptyState
+            variant="empty"
+            title={t("reports.emptyTitle")}
+            description={t("reports.emptyDescription")}
+            action={{
+              label: loading ? t("reports.generating") : t("reports.generateReport"),
+              onClick: () => handleGenerate(),
+            }}
           />
+        </div>
+      )}
+
+      {reportHistory.length > 0 && (showHistory || !report) && (
+        <div className="card" style={{ marginBottom: "1.5rem" }}>
+          <div className="card-header">
+            <div className="card-title">{t("reports.historyTitle")}</div>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="data-table" style={{ fontSize: "0.875rem" }}>
+              <thead>
+                <tr>
+                  <th>{t("reports.colGenerated")}</th>
+                  <th>{t("reports.colTotal")}</th>
+                  <th>{t("reports.colPayments")}</th>
+                  <th>{t("reports.colFilters")}</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {reportHistory.map(entry => (
+                  <tr key={entry.id}>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {new Date(entry.timestamp).toLocaleString()}
+                    </td>
+                    <td>{entry.summary.totalAmount} XLM</td>
+                    <td>{entry.summary.paymentCount}</td>
+                    <td style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                      {Object.keys(entry.params).length > 0
+                        ? Object.entries(entry.params)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(", ")
+                        : t("reports.none")}
+                    </td>
+                    <td>
+                      <button
+                        onClick={() => {
+                          setStartDate(entry.params.startDate || "");
+                          setEndDate(entry.params.endDate || "");
+                          setClassName(entry.params.className || "");
+                          setStudentId(entry.params.studentId || "");
+                          setPaymentStatus(entry.params.paymentStatus || "");
+                        }}
+                        className="btn btn-ghost btn-sm"
+                        style={{ padding: "0.25rem 0.5rem" }}
+                      >
+                        {t("reports.rerun")}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -354,8 +401,7 @@ export default function ReportDownload() {
               {t("reports.period")} <strong>{report.period.startDate || t("reports.allTime")}</strong>
               {" → "}
               <strong>{report.period.endDate || t("reports.allTime")}</strong>
-              &nbsp;·&nbsp;{t("reports.generatedAt", { date: "" })}
-              <LabeledTimestamp iso={report.generatedAt} timezone={displayTimezone} />
+              &nbsp;·&nbsp;{t("reports.generatedAt", { date: (() => { const r = formatTimestamp(report.generatedAt, { mode: DISPLAY_MODE.UTC }); return r.label ? `${r.formatted} ${r.label}` : r.formatted; })() })}
             </p>
             <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
               <button
@@ -382,6 +428,11 @@ export default function ReportDownload() {
                   </>
                 )}
               </button>
+              {csvLoading && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={cancelCsvDownload}>
+                  Cancel
+                </button>
+              )}
               {reportHistory.length > 0 && (
                 <button
                   onClick={() => setShowHistory(!showHistory)}
@@ -394,38 +445,44 @@ export default function ReportDownload() {
             </div>
           </div>
 
+          {downloadStatus && (
+            <p role="status" aria-live="polite" aria-busy={csvLoading} style={{ marginTop: "-0.75rem", marginBottom: "1rem", color: "var(--text-muted)", fontSize: "0.8125rem" }}>
+              {downloadStatus}
+            </p>
+          )}
+
           {showHistory && reportHistory.length > 0 && (
             <div className="card" style={{ marginBottom: "1.5rem" }}>
               <div className="card-header">
                 <div className="card-title">{t("reports.historyTitle")}</div>
               </div>
               <div style={{ overflowX: "auto" }}>
-                <table className="data-table" style={{ fontSize: "0.875rem" }}>
+                <table {...historyGridProps} role="grid" aria-label={t("reports.historyTitle")} aria-colcount={5} aria-rowcount={reportHistory.length + 1} className="data-table" style={{ fontSize: "0.875rem" }}>
                   <thead>
-                    <tr>
-                      <th>{t("reports.colGenerated")}</th>
-                      <th>{t("reports.colTotal")}</th>
-                      <th>{t("reports.colPayments")}</th>
-                      <th>{t("reports.colFilters")}</th>
-                      <th></th>
+                    <tr role="row">
+                      <th role="columnheader" data-grid-cell>{t("reports.colGenerated")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colTotal")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colPayments")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colFilters")}</th>
+                      <th role="columnheader" data-grid-cell></th>
                     </tr>
                   </thead>
                   <tbody>
                     {reportHistory.map(entry => (
-                      <tr key={entry.id}>
-                        <td style={{ whiteSpace: "nowrap" }}>
-                          <LabeledTimestamp iso={entry.timestamp} timezone={displayTimezone} />
+                      <tr key={entry.id} role="row">
+                        <td role="gridcell" data-grid-cell style={{ whiteSpace: "nowrap" }}>
+                          {(() => { const r = formatTimestamp(entry.timestamp, { mode: DISPLAY_MODE.UTC }); return r.label ? `${r.formatted} ${r.label}` : r.formatted; })()}
                         </td>
-                        <td>{entry.summary.totalAmount} XLM</td>
-                        <td>{entry.summary.paymentCount}</td>
-                        <td style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                        <td role="gridcell" data-grid-cell>{entry.summary.totalAmount} XLM</td>
+                        <td role="gridcell" data-grid-cell>{entry.summary.paymentCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
                           {Object.keys(entry.params).length > 0
                             ? Object.entries(entry.params)
                               .map(([k, v]) => `${k}: ${v}`)
                               .join(", ")
                             : t("reports.none")}
                         </td>
-                        <td>
+                        <td role="gridcell" data-grid-cell>
                           <button
                             onClick={() => {
                               setStartDate(entry.params.startDate || "");
@@ -471,28 +528,28 @@ export default function ReportDownload() {
                 <div className="card-title">{t("reports.byClass")}</div>
               </div>
               <div style={{ overflowX: "auto" }}>
-                <table className="data-table" style={{ fontSize: "0.875rem" }}>
+                <table {...classGridProps} role="grid" aria-label={t("reports.byClass")} aria-colcount={7} aria-rowcount={report.byClass.length + 1} className="data-table" style={{ fontSize: "0.875rem" }}>
                   <thead>
-                    <tr>
-                      <th>{t("reports.colClass")}</th>
-                      <th>{t("reports.colTotalXlm")}</th>
-                      <th>{t("reports.colPayments")}</th>
-                      <th>{t("status.validation.valid")}</th>
-                      <th>{t("status.validation.overpaid")}</th>
-                      <th>{t("status.validation.underpaid")}</th>
-                      <th>{t("reports.colStudents")}</th>
+                    <tr role="row">
+                      <th role="columnheader" data-grid-cell>{t("reports.colClass")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colTotalXlm")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colPayments")}</th>
+                      <th role="columnheader" data-grid-cell>{t("status.validation.valid")}</th>
+                      <th role="columnheader" data-grid-cell>{t("status.validation.overpaid")}</th>
+                      <th role="columnheader" data-grid-cell>{t("status.validation.underpaid")}</th>
+                      <th role="columnheader" data-grid-cell>{t("reports.colStudents")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.byClass.map(row => (
-                      <tr key={row.className}>
-                        <td style={{ fontWeight: 500 }}>{row.className}</td>
-                        <td style={{ fontVariantNumeric: "tabular-nums" }}>{row.totalAmount}</td>
-                        <td>{row.paymentCount}</td>
-                        <td style={{ color: "var(--success-text)", fontWeight: 600 }}>{row.validCount}</td>
-                        <td style={{ color: "var(--warning-text)", fontWeight: 600 }}>{row.overpaidCount}</td>
-                        <td style={{ color: "var(--danger-text)", fontWeight: 600 }}>{row.underpaidCount}</td>
-                        <td>{row.uniqueStudentCount}</td>
+                      <tr key={row.className} role="row">
+                        <td role="gridcell" data-grid-cell style={{ fontWeight: 500 }}>{row.className}</td>
+                        <td role="gridcell" data-grid-cell style={{ fontVariantNumeric: "tabular-nums" }}>{row.totalAmount}</td>
+                        <td role="gridcell" data-grid-cell>{row.paymentCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--success-text)", fontWeight: 600 }}>{row.validCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--warning-text)", fontWeight: 600 }}>{row.overpaidCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--danger-text)", fontWeight: 600 }}>{row.underpaidCount}</td>
+                        <td role="gridcell" data-grid-cell>{row.uniqueStudentCount}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -511,24 +568,24 @@ export default function ReportDownload() {
                 </span>
               </div>
               <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
+                <table {...dailyGridProps} role="grid" aria-label={t("reports.dailyBreakdown")} aria-colcount={TABLE_COLS.length} aria-rowcount={report.byDate.length + 1} className="data-table">
                   <thead>
-                    <tr>
+                    <tr role="row">
                       {TABLE_COLS.map(col => (
-                        <th key={col.key} scope="col">{t(col.label)}</th>
+                        <th key={col.key} role="columnheader" data-grid-cell scope="col">{t(col.label)}</th>
                       ))}
                     </tr>
                   </thead>
                   <tbody>
                     {report.byDate.map(row => (
-                      <tr key={row.date}>
-                        <td style={{ whiteSpace: "nowrap", fontWeight: 500 }}>{row.date}</td>
-                        <td style={{ fontVariantNumeric: "tabular-nums" }}>{row.totalAmount}</td>
-                        <td>{row.paymentCount}</td>
-                        <td style={{ color: "var(--success-text)", fontWeight: 600 }}>{row.validCount}</td>
-                        <td style={{ color: "var(--warning-text)", fontWeight: 600 }}>{row.overpaidCount}</td>
-                        <td style={{ color: "var(--danger-text)", fontWeight: 600 }}>{row.underpaidCount}</td>
-                        <td>{row.uniqueStudentCount}</td>
+                      <tr key={row.date} role="row">
+                        <td role="gridcell" data-grid-cell style={{ whiteSpace: "nowrap", fontWeight: 500 }}>{row.date}</td>
+                        <td role="gridcell" data-grid-cell style={{ fontVariantNumeric: "tabular-nums" }}>{row.totalAmount}</td>
+                        <td role="gridcell" data-grid-cell>{row.paymentCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--success-text)", fontWeight: 600 }}>{row.validCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--warning-text)", fontWeight: 600 }}>{row.overpaidCount}</td>
+                        <td role="gridcell" data-grid-cell style={{ color: "var(--danger-text)", fontWeight: 600 }}>{row.underpaidCount}</td>
+                        <td role="gridcell" data-grid-cell>{row.uniqueStudentCount}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -1,4 +1,4 @@
-import ERROR_MESSAGES, { getErrorMessage, tr } from "../../utils/errorMessages";
+import ERROR_MESSAGES, { getErrorMessage, getPaymentErrorField, tr } from "../../utils/errorMessages";
 import { parseStellarError } from "../../utils/stellarErrors";
 
 describe("errorMessages — issue #612", () => {
@@ -26,8 +26,16 @@ describe("errorMessages — issue #612", () => {
     );
   });
 
-  it("returns generic message when code is unknown and fallback is empty", () => {
-    expect(getErrorMessage("UNKNOWN_CODE", "")).toBe(
+  it("returns the generic message plus the raw code when the code is unknown", () => {
+    // #859 — unknown taxonomy codes keep stable generic copy but carry the raw
+    // code so support can escalate without a stack trace.
+    const message = getErrorMessage("UNKNOWN_CODE", "");
+    expect(message).toContain("An unexpected error occurred. Please try again.");
+    expect(message).toContain("UNKNOWN_CODE");
+  });
+
+  it("returns the bare generic message when no code is present at all", () => {
+    expect(getErrorMessage("", "")).toBe(
       "An unexpected error occurred. Please try again."
     );
   });
@@ -55,6 +63,53 @@ describe("errorMessages — issue #612", () => {
       "A dispute for this transaction already exists."
     );
   });
+
+  it("maps taxonomy codes surfaced by the payment wizard (#859)", () => {
+    expect(getErrorMessage("AMOUNT_TOO_LOW")).toBe(
+      "Payment amount is below the minimum allowed."
+    );
+    expect(getErrorMessage("ASSET_NOT_ACCEPTED")).toBe(
+      "This school does not accept the asset used."
+    );
+    expect(getErrorMessage("TOKEN_EXPIRED")).toBe(
+      "Your session has expired. Please log in again."
+    );
+    expect(getErrorMessage("QUEUE_UNAVAILABLE")).toBe(
+      "Payment processing is temporarily unavailable. Please retry shortly."
+    );
+  });
+
+describe("payment error taxonomy field mapping (#859)", () => {
+  it("maps amount-precision codes to the amount field", () => {
+    for (const code of ["INVALID_AMOUNT", "AMOUNT_TOO_LOW", "AMOUNT_TOO_HIGH", "UNDERPAID"]) {
+      expect(getPaymentErrorField(code)).toBe("amount");
+    }
+  });
+
+  it("maps asset codes to the asset field", () => {
+    for (const code of ["UNSUPPORTED_ASSET", "ASSET_NOT_ACCEPTED", "INVALID_DESTINATION"]) {
+      expect(getPaymentErrorField(code)).toBe("asset");
+    }
+  });
+
+  it("maps student-scoped codes to the student field", () => {
+    for (const code of ["STUDENT_NOT_FOUND", "MISSING_MEMO", "INVALID_MEMO", "DUPLICATE_PAYMENT_INTENT"]) {
+      expect(getPaymentErrorField(code)).toBe("student");
+    }
+  });
+
+  it("returns null for codes without an owning input", () => {
+    for (const code of ["UNAUTHORIZED", "PROVIDER_ERROR", "SYNC_IN_PROGRESS", "INTERNAL_ERROR"]) {
+      expect(getPaymentErrorField(code)).toBeNull();
+    }
+  });
+
+  it("returns null for unknown codes and missing input", () => {
+    expect(getPaymentErrorField("NOT_A_TAXONOMY_CODE")).toBeNull();
+    expect(getPaymentErrorField(undefined)).toBeNull();
+    expect(getPaymentErrorField("")).toBeNull();
+  });
+});
 
   it("exports a non-empty ERROR_MESSAGES object", () => {
     expect(typeof ERROR_MESSAGES).toBe("object");

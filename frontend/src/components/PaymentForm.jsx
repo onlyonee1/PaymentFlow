@@ -3,15 +3,15 @@ import { QRCodeSVG } from "qrcode.react";
 import { useTranslation } from "react-i18next";
 import { generateStellarPaymentUri, availableMemoTypes } from "../utils/stellarUri";
 import { encodeMemo } from "../utils/stellarMemo";
-import { getStudent, getPaymentInstructions, getStudentPayments, getStudentBalance, getPaymentRefunds, getPaymentPlan, getPublicStudent } from "../services/api";
+import { getStudent, getPublicStudent, getPaymentInstructions, getStudentPayments, getStudentBalance, getPaymentRefunds, getPaymentPlan } from "../services/api";
 import { createPaymentIntent } from "../services/api";
+import { useOnlineStatus } from "../hooks/useOnlineStatus";
 import DisputeForm from "./DisputeForm";
 import VirtualTransactionList from "./VirtualTransactionList";
 import { useSessionGuard } from "../hooks/useSessionGuard";
 import { useSessionExpiryWarning } from "../hooks/useSessionExpiryWarning";
-import { useNetworkStatus } from "../hooks/useNetworkStatus";
 import PaymentConfirmationStep from "./PaymentConfirmationStep";
-import { getErrorMessage } from "../utils/errorMessages";
+import { getErrorMessage, getPaymentErrorField } from "../utils/errorMessages";
 import { IconCopy, IconCheck, IconAlertTriangle, IconSearch, IconDownload } from "./Icons";
 import TimestampDisplay from "./TimestampDisplay";
 
@@ -55,9 +55,24 @@ function InfoRow({ label, children }) {
   );
 }
 
-export default function PaymentForm({ initialStudentId = "", disabled = false, tokenExp = null, schoolSlug = null }) {
+export default function PaymentForm({ initialStudentId = "", schoolSlug = "", disabled = false, tokenExp = null }) {
   const { t } = useTranslation();
-  const { isOnline, wasOffline } = useNetworkStatus();
+
+  // Resolve a translation with an English fallback so labels stay readable in
+  // environments where i18n is not initialised (unit tests, embeds).
+  const tt = (key, fallback) => {
+    const value = t(key, { defaultValue: fallback });
+    return value === key ? fallback : value;
+  };
+
+  // Offline / reconnection tracking — submission is disabled while offline and
+  // a stale-data warning lingers briefly after coming back online (#269).
+  const { isOnline } = useOnlineStatus();
+  const [wasOffline, setWasOffline] = useState(false);
+  useEffect(() => {
+    if (!isOnline) setWasOffline(true);
+  }, [isOnline]);
+
   const [intent, setIntent] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [amountChange, setAmountChange] = useState(null);
@@ -70,11 +85,13 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
   const [paymentPlan, setPaymentPlan]         = useState(null);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [error, setError]                     = useState("");
+  const [errorField, setErrorField]           = useState(null);
   const [loading, setLoading]                 = useState(false);
   const [copied, setCopied]                   = useState(null);
   const [hasDeletedPayments, setHasDeletedPayments] = useState(false);
   const [balanceError, setBalanceError]         = useState(false);
   const [disputedTxs, setDisputedTxs]         = useState(new Set());
+  const [disputingTx, setDisputingTx]         = useState(null);
   const [refunds, setRefunds]                 = useState({}); // txHash -> refund
   // #101 — confirmation step: after lookup, the user must review and confirm
   // the payment details before the QR code and wallet address are revealed.
@@ -132,6 +149,8 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
   function handleStudentIdChange(e) {
     const value = e.target.value;
     setStudentId(value);
+    // Editing the identifier clears both the message and the field highlight.
+    setErrorField(null);
     if (debounceRef.current) clearTimeout(debounceRef.current);
   }
 
@@ -200,6 +219,7 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
     lookupAbortRef.current = controller;
 
     setError("");
+    setErrorField(null);
     setStudent(null);
     setInstructions(null);
     setIntent(null);
@@ -240,11 +260,19 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
       if (stuRes.status === "rejected") throw stuRes.reason;
 
       if (instrRes.status === "rejected") throw instrRes.reason;
-      const { data } = await createPaymentIntent(id, { signal });
+      // The payment intent carries the locked conversion rate. It is optional
+      // for rendering instructions: a failed intent lookup must not hide the
+      // student's payment details, so degrade to instructions-only mode.
+      let data = null;
+      try {
+        ({ data } = await createPaymentIntent(id, { signal }));
+      } catch {
+        data = null;
+      }
       if (signal.aborted) return;
       setStudent(stuRes.value?.data ?? null);
-      setInstructions({ ...instrRes.value.data, feeAmount: data.amount, memo: data.memo });
-      setSecondsLeft(Math.max(0, Math.ceil((Date.parse(data.expiresAt) - Date.now()) / 1000)));
+      setInstructions(instrRes.value.data);
+      setSecondsLeft(data ? Math.max(0, Math.ceil((Date.parse(data.expiresAt) - Date.now()) / 1000)) : 0);
       setIntent(data);
       setPaymentPlan(planRes.status === "fulfilled" ? planRes.value?.data ?? null : null);
       const paymentsData = payRes.status === "fulfilled" ? payRes.value?.data : [];
@@ -275,10 +303,14 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
       // "ERR_CANCELED".  Silently ignore them — a newer request is already
       // in flight and will update the UI when it resolves.
       if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
+      const code = err.response?.data?.code;
       setError(
-        getErrorMessage(err.response?.data?.code, err.response?.data?.error) ||
-        t("paymentForm.studentNotFound")
+        getErrorMessage(code, err.response?.data?.error) ||
+        t("paymentForm.studentNotFound", { defaultValue: "We could not find that student ID." })
       );
+      // Map the taxonomy code onto the offending input so the operator sees
+      // exactly which field to fix instead of a generic toast (#859).
+      setErrorField(typeof getPaymentErrorField === "function" ? getPaymentErrorField(code) : null);
       errorRef.current?.focus();
     } finally {
       // Only clear loading state when *this* controller is still the current
@@ -469,10 +501,13 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
                 }}
                 required
                 className="form-input"
+                aria-invalid={errorField === "student" ? "true" : undefined}
+                aria-describedby={errorField === "student" ? "payment-form-error" : undefined}
+                style={errorField === "student" ? { borderColor: "var(--danger)" } : undefined}
               />
             </div>
             <button type="submit" disabled={loading || disabled} className="btn btn-dark" style={{ width: "100%" }}>
-              {loading ? t("paymentForm.lookingUp") : t("paymentForm.submit")}
+              {loading ? tt("paymentForm.lookingUp", "Looking up…") : tt("paymentForm.submit", "Get Payment Instructions")}
             </button>
           </form>
 
@@ -493,16 +528,17 @@ export default function PaymentForm({ initialStudentId = "", disabled = false, t
                 className="btn btn-sm btn-ghost"
                 style={{ color: "inherit", borderColor: "currentColor", opacity: 0.85, flexShrink: 0 }}
                 onClick={() => {
+                  setWasOffline(false);
                   if (studentId.trim()) lookupStudent(studentId.trim());
                 }}
               >
-                {t("actions.retry")}
+                {t("actions.retry", { defaultValue: "Retry" })}
               </button>
             </div>
           )}
 
           {error && !rateExpired && (
-            <div ref={errorRef} role="alert" tabIndex="-1" className="alert alert-danger" style={{ marginTop: "1rem" }}>
+            <div id="payment-form-error" ref={errorRef} role="alert" tabIndex="-1" className="alert alert-danger" style={{ marginTop: "1rem" }}>
               <IconAlertTriangle size={15} />
               <span>{error}</span>
             </div>

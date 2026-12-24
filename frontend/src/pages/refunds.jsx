@@ -19,6 +19,7 @@ const STATUS_META = {
 };
 
 function StatusBadge({ status }) {
+  const { t } = useTranslation();
   const meta = STATUS_META[status] || { cls: "badge-neutral", label: status };
   return (
     <span className={`badge ${meta.cls}`} style={{ textTransform: "none" }}>

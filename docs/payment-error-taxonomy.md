@@ -71,7 +71,6 @@ Public payment error responses follow a consistent JSON format:
 | `STUDENT_NOT_FOUND` | 404 | The associated student could not be found. | No |
 | `PAYMENT_NOT_FOUND` | 404 | The requested payment was not found. | No |
 | `INTENT_NOT_FOUND` | 404 | The requested payment intent was not found. | No |
-| `SCHOOL_NOT_FOUND` | 404 | The requested school was not found. | No |
 | `NOT_FOUND` | 404 | The requested resource was not found. | No |
 
 ### 2. Authorization Errors (401 / 403)
@@ -105,10 +104,6 @@ Public payment error responses follow a consistent JSON format:
 | `TX_SUBMISSION_FAILED` | 502 | Failed to submit transaction to the Stellar network. | Yes |
 | `TX_FAILED` | 400 | The transaction was processed on-chain but resulted in failure. | No |
 | `ONCHAIN_FAILURE` | 502 | Transaction execution failed on the ledger. | No |
-| `PROVIDER_UNAVAILABLE` | 502 | The payment provider service is temporarily unreachable. | Yes |
-| `HORIZON_ALL_FAILED` | 502 | Every configured Horizon endpoint failed. | Yes |
-| `HORIZON_ALL_UNAVAILABLE` | 502 | Every configured Horizon endpoint is unavailable. | Yes |
-| `EXCHANGE_RATE_UNAVAILABLE` | 502 | Unable to retrieve current currency exchange rates. | Yes |
 
 ### 5. Transient Errors (503 / 504 / 429)
 
@@ -120,13 +115,6 @@ Public payment error responses follow a consistent JSON format:
 | `QUEUE_UNAVAILABLE` | 503 | Async payment processing queue is temporarily unavailable. Please retry shortly. | Yes |
 | `REQUEST_TIMEOUT` | 504 | The request timed out waiting for downstream dependencies. | Yes |
 | `RATE_LIMITED` | 429 | Too many payment requests. Please throttle your requests. | Yes (after reset) |
-| `GATEWAY_TIMEOUT` | 504 | The upstream request timed out. | Yes |
-
-### 6. Internal Errors (500)
-
-| Error Code | HTTP Status | Safe Message | Retryable |
-|---|---|---|---|
-| `INTERNAL_ERROR` | 500 | An internal server error occurred. | No |
 
 ---
 
@@ -142,34 +130,18 @@ When integrating with PaymentFlow:
 2. **Key on `error.code`** for fine-grained UX (e.g. `AMOUNT_TOO_LOW` vs `MISSING_MEMO`).
 3. **Never parse `error.message`** strings, as messages may be localized or improved in future releases.
 
+## Frontend mapping (#859)
 
----
+`frontend/src/utils/errorMessages.js` is the single frontend source of truth for
+this taxonomy:
 
-## Complete Code Registry and Catalog Contract
-
-The tables above cover the payment-core taxonomy. The complete, enforced code
-catalog — including every subsystem code with meaning, typical cause, and caller
-remediation — lives in [`docs/error-codes.md`](error-codes.md).
-
-- **Completeness is gated**: `scripts/check-error-code-catalog.js` and
-  `tests/issue-945-error-code-catalog.test.js` cross-reference the catalog
-  against `backend/src/errors/paymentErrorTaxonomy.js`, the
-  `ERROR_STATUS_MAP` in `backend/src/middleware/errorHandler.js`, and every
-  emitted error-code literal across `backend/src`. A code that can be emitted
-  but is not catalogued (or whose entry lacks caller remediation) fails the
-  build, so **new codes require a catalog entry to merge**. Coverage output is
-  published at `docs/reports/error-code-catalog-coverage.md`.
-
-### Subsystem code groups
-
-| Subsystem | Codes |
-|---|---|
-| Amounts, fees, precision | `AMOUNT_REQUIRED`, `AMOUNT_INVALID_TYPE`, `AMOUNT_INVALID_FORMAT`, `AMOUNT_NEGATIVE`, `AMOUNT_PARSE_FAILED`, `AMOUNT_TOO_PRECISE`, `INVALID_FEE`, `INVALID_ADJUSTMENT`, `INVALID_PAYMENT_LIMITS`, `RANGE_TOO_LARGE`, `EXPORT_TOO_LARGE`, `BATCH_TOO_LARGE` |
-| Students & CSV import | `FILE_REQUIRED`, `FILE_TOO_LARGE`, `CSV_TOO_LARGE`, `CSV_TOO_MANY_ROWS`, `CSV_FIELD_TOO_LARGE`, `CSV_INVALID_EXTENSION`, `CSV_INVALID_MIME_TYPE`, `CSV_INVALID_FORMAT`, `CSV_MISSING_HEADERS`, `CSV_INVALID_ROW`, `INVALID_ROW`, `INVALID_CLASS_OPTIONS`, `STUDENT_QUOTA_EXCEEDED`, `STUDENT_ID_GENERATION_FAILED`, `INVALID_HASH_LENGTH`, `INVALID_HASH_TYPE`, `MISSING_HASH` |
-| Intents, disputes, jobs | `INTENT_EXPIRED`, `INTENT_NOT_PENDING`, `INVALID_DISPUTE_TRANSITION`, `DISPUTE_ALREADY_EXISTS`, `VERIFICATION_REQUIRED`, `EVENT_NOT_FOUND`, `JOB_NOT_FOUND`, `INVALID_JOB_STATE`, `REPORT_EXPIRED`, `PDF_GENERATION_ERROR`, `REASON_REQUIRED`, `NOT_FLAGGED` |
-| Sessions & MFA | `MISSING_AUTH_TOKEN`, `INVALID_AUTH_TOKEN`, `INSUFFICIENT_ROLE`, `STEP_UP_REQUIRED`, `INVALID_CREDENTIALS`, `INVALID_PASSWORD`, `PASSWORD_CHANGED`, `ACCOUNT_LOCKED`, `IP_BLOCKED`, `USER_NOT_FOUND`, `MISSING_REFRESH_TOKEN`, `INVALID_REFRESH_TOKEN`, `TOKEN_REUSE_DETECTED`, `TOKEN_STORE_ERROR`, `SESSION_NOT_FOUND`, `SESSION_REVOKED`, `SESSION_LIST_ERROR`, `SESSION_REVOKE_ERROR`, `MFA_SETUP_REQUIRED`, `MFA_NOT_SETUP`, `MFA_SETUP_ERROR`, `MFA_ALREADY_ACTIVE`, `MFA_NOT_CONFIGURED`, `MFA_NOT_AVAILABLE`, `INVALID_MFA_CODE`, `MISSING_MFA_CODE`, `MFA_ENABLE_ERROR`, `MFA_DISABLE_ERROR`, `MFA_REGENERATE_ERROR` |
-| Webhooks & email | `INVALID_WEBHOOK_URL`, `INVALID_SIGNATURE`, `MISSING_SIGNATURE`, `MISSING_TIMESTAMP`, `INVALID_TIMESTAMP`, `TIMESTAMP_SKEW`, `INVALID_PAYLOAD`, `DUPLICATE_DELIVERY`, `WEBHOOK_ERROR`, `INVALID_BODY_MARKUP` |
-| Tenant context | `MISSING_SCHOOL_ID`, `MISSING_SCHOOL_SLUG`, `MISSING_TENANT_CLAIM`, `TENANT_MISMATCH`, `TENANT_ISOLATION_VIOLATION`, `SCHOOL_INACTIVE`, `SCHOOL_MAINTENANCE_MODE`, `MAINTENANCE_MODE`, `DUPLICATE_SCHOOL`, `DUPLICATE_STUDENT`, `DUPLICATE_STUDENT_ID`, `DUPLICATE_FEE_STRUCTURE`, `DUPLICATE_RULE`, `FEE_STRUCTURE_NOT_FOUND` |
-| Stellar & contracts | `INVALID_STELLAR_ADDRESS`, `STELLAR_ADDRESS_UNCHANGED`, `UNSUPPORTED_PROVIDER`, `PAYMENT_PROVIDER_DISABLED`, `SIMULATION_FAILED`, `CONTRACT_PAUSED`, `UNSUPPORTED_CURRENCY`, `INVALID_SUSPICIOUS_AMOUNT_CONFIG`, `INVALID_SUSPICIOUS_PAYMENT_MULTIPLIER` |
-| Idempotency & concurrency | `IDEMPOTENCY_KEY_IN_PROGRESS`, `IDEMPOTENCY_KEY_REUSE`, `IDEMPOTENCY_STORE_UNAVAILABLE`, `PAYMENT_LOCKED`, `STALE_RESOURCE`, `INVALID_IF_MATCH`, `PRECONDITION_REQUIRED`, `RATE_LIMIT_EXCEEDED`, `SYNC_RATE_LIMITED`, `QUEUE_FULL` |
-| Platform & diagnostics | `DB_ERROR`, `AUTH_DB_ERROR`, `DEDUP_ERROR`, `AUTH_MIDDLEWARE_MISSING`, `AUTH_MISCONFIGURED`, `INVALID_LOG_LEVEL`, `PAYLOAD_TOO_LARGE`, `PAYLOAD_TOO_COMPLEX`, `ROUTE_NOT_FOUND`, `INVALID_SETTING_KEY`, `INVALID_TIMEZONE`, `INVALID_CURSOR` |
+- `ERROR_MESSAGES` carries one human-readable entry per taxonomy code, mirrored
+  key-for-key in `frontend/src/i18n/locales/en.js` (`errors.*`) with full fr/es
+  parity enforced by `scripts/check-i18n-keys.js`.
+- `getPaymentErrorField(code)` maps codes to the owning payment-form input
+  (`amount`, `asset`, or `student`) so `PaymentForm` and
+  `PaymentConfirmationStep` can flag the offending control instead of
+  flattening every rejection into one toast.
+- Unknown codes resolve to the stable generic message plus the raw code
+  (`… (code: SOME_CODE)`), giving support an escalation handle without exposing
+  server internals.

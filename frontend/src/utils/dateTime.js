@@ -100,6 +100,13 @@ function parseISO(isoString) {
  *   iso       — original ISO string (for <time datetime> attributes) or null
  *   mode      — the effective display mode used
  */
+/**
+ * Date-only formatting helper (alias of formatDateOnly) used by detail views.
+ */
+export function formatDate(isoString, options = {}) {
+  return formatDateOnly(isoString, options);
+}
+
 export function formatTimestamp(isoString, options = {}) {
   const {
     mode = DISPLAY_MODE.LOCALE,

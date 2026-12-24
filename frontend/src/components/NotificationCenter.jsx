@@ -177,12 +177,15 @@ export default function NotificationCenter() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    // jsdom and embedded browsers without EventSource cannot use SSE push —
+    // fall back to the polling interval above instead of crashing the render.
+    if (typeof window.EventSource !== 'function') return;
     const schoolId = localStorage.getItem('schoolId');
     if (!schoolId) return;
 
     let es;
     try {
-      es = new EventSource(`${API_URL}/payments/events?schoolId=${encodeURIComponent(schoolId)}`, {
+      es = new window.EventSource(`${API_URL}/payments/events?schoolId=${encodeURIComponent(schoolId)}`, {
         withCredentials: true,
       });
 

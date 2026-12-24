@@ -40,6 +40,7 @@ import { ReportExportProvider } from "../hooks/useReportExport";
 import { TableDensityProvider } from "../hooks/useTableDensity";
 import ReportExportTray from "../components/ReportExportTray";
 import i18n, { SUPPORTED_LOCALES } from "../i18n";
+import { SITE_ORIGIN } from "../config/seo";
 
 export const ThemeContext = createContext({ dark: false, toggle: () => {} });
 export const useTheme = () => useContext(ThemeContext);

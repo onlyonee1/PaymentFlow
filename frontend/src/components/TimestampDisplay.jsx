@@ -62,7 +62,8 @@ export default function TimestampDisplay({
   style,
   labelClassName,
 }) {
-  const { timeZone: schoolTimeZone } = useAdminAuthContext();
+  const authCtx = useAdminAuthContext();
+  const schoolTimeZone = authCtx?.timeZone;
   const fn = dateOnly ? formatDateOnly : formatTimestamp;
   const { formatted, label, iso: isoOut } = fn(iso, {
     mode,
