@@ -1,16 +1,15 @@
 import { useState, useEffect, useRef } from "react";
-import { getReport, getReportCsvUrl } from "../services/api";
+import { getReport } from "../services/api";
+import { getReportCsvUrl } from "../services/api";
+import LoadingSpinner from "./LoadingSpinner";
 import { getErrorMessage } from "../utils/errorMessages";
-import { isRetryable } from "../utils/retryClassification";
-import { formatTimestamp, DISPLAY_MODE } from "../utils/dateTime";
 import { downloadFile } from "../utils/downloadBlob";
 import {
   IconCalendar, IconDownload, IconBarChart, IconAlertTriangle,
   IconCheck, IconTrendingUp, IconClock, IconX,
 } from "./Icons";
 import PageHero, { StatCard } from "./PageHero";
-import EmptyState, { StandaloneEmptyState } from "./EmptyState";
-import useGridCellNavigation from "../hooks/useGridCellNavigation";
+import DateRangePicker from "./DateRangePicker";
 import { useTranslation } from "react-i18next";
 import { useReportExport } from "../hooks/useReportExport";
 import { SkeletonDetailCard } from "./Skeleton";
@@ -32,14 +31,7 @@ export default function ReportDownload() {
   const [downloadStatus, setDownloadStatus] = useState("");
   const [reportHistory, setReportHistory] = useState([]);
   const [showHistory, setShowHistory] = useState(false);
-  const [historyLoaded, setHistoryLoaded] = useState(false);
   const downloadAbortRef = useRef(null);
-
-  // Keyboard-navigable grid props — one per interactive table (history, class,
-  // daily) so arrow-key navigation works independently in each grid.
-  const historyGridProps = useGridCellNavigation();
-  const classGridProps   = useGridCellNavigation();
-  const dailyGridProps   = useGridCellNavigation();
 
   useEffect(() => {
     loadReportHistory().finally(() => setHistoryLoaded(true));
@@ -113,7 +105,9 @@ export default function ReportDownload() {
       ? `Report — ${className}`
       : "Report export";
 
-    const filename = fallbackFilename;
+    const filename = startDate && endDate
+      ? `report-${startDate}_to_${endDate}.csv`
+      : "report-all-time.csv";
 
     const jobId = addJob({ label });
 
@@ -166,20 +160,6 @@ export default function ReportDownload() {
     downloadAbortRef.current?.abort();
   }
 
-  // CSV export target + filename derived from the current filters. Kept derived
-  // (not inside handleCsv) so retry paths reuse exactly the same URL/name.
-  const csvParams = {
-    ...(startDate && { startDate }),
-    ...(endDate && { endDate }),
-    ...(className && { className }),
-    ...(studentId && { studentId }),
-    ...(paymentStatus && { paymentStatus }),
-  };
-  const reportUrl = getReportCsvUrl(csvParams);
-  const fallbackFilename = startDate && endDate
-    ? `report-${startDate}_to_${endDate}.csv`
-    : "report-all-time.csv";
-
   const TABLE_COLS = [
     { key: "date",               label: "reports.colDate" },
     { key: "totalAmount",        label: "reports.colAmountXlm" },
@@ -207,24 +187,14 @@ export default function ReportDownload() {
         </div>
         <div className="card-body">
           <form onSubmit={handleGenerate} style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "flex-end" }}>
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" htmlFor="report-start-date">Start Date</label>
-              <input
-                id="report-start-date"
-                type="date"
-                className="form-input"
-                value={startDate}
-                onChange={e => setStartDate(e.target.value)}
-              />
-            </div>
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label" htmlFor="report-end-date">End Date</label>
-              <input
-                id="report-end-date"
-                type="date"
-                className="form-input"
-                value={endDate}
-                onChange={e => setEndDate(e.target.value)}
+            <div className="form-group" style={{ marginBottom: 0, minWidth: "340px", flex: "1 1 340px" }}>
+              <DateRangePicker
+                startDate={startDate}
+                endDate={endDate}
+                onChange={({ startDate: s, endDate: e }) => {
+                  setStartDate(s);
+                  setEndDate(e);
+                }}
               />
             </div>
             <div className="form-group" style={{ marginBottom: 0 }}>
@@ -284,19 +254,6 @@ export default function ReportDownload() {
 
       {error && (
         <div style={{ marginBottom: "1.5rem" }}>
-          <div role="alert" className="alert alert-danger" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <IconAlertTriangle size={15} />
-            <span style={{ flex: 1 }}>{error}</span>
-            {errorRetryable && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost"
-                onClick={() => (errorOperation === "csv" ? handleCsv() : handleGenerate())}
-              >
-                {t("actions.retry")}
-              </button>
-            )}
-          </div>
           <StandaloneEmptyState
             variant="error"
             title={t("reports.failedGenerate")}
@@ -321,13 +278,12 @@ export default function ReportDownload() {
       {!report && !error && historyLoaded && reportHistory.length === 0 && (
         <div className="card">
           <EmptyState
-            variant="empty"
+            variant="reports"
             title={t("reports.emptyTitle")}
             description={t("reports.emptyDescription")}
-            action={{
-              label: loading ? t("reports.generating") : t("reports.generateReport"),
-              onClick: () => handleGenerate(),
-            }}
+            actionLabel={loading ? t("reports.generating") : t("reports.generateReport")}
+            onAction={() => handleGenerate()}
+            actionDisabled={loading}
           />
         </div>
       )}
@@ -412,14 +368,7 @@ export default function ReportDownload() {
               >
                 {csvLoading ? (
                   <>
-                    <div style={{
-                      width: "14px",
-                      height: "14px",
-                      border: "2px solid var(--text-muted)",
-                      borderTop: "2px solid var(--text-default)",
-                      borderRadius: "50%",
-                      animation: "spin 0.8s linear infinite",
-                    }} />
+                    <LoadingSpinner size={14} label="Downloading…" />
                     <span>{t("reports.downloading")}</span>
                   </>
                 ) : (
@@ -504,12 +453,6 @@ export default function ReportDownload() {
               </div>
             </div>
           )}
-
-          <style>{`
-            @keyframes spin {
-              to { transform: rotate(360deg); }
-            }
-          `}</style>
 
           {/* Summary stats */}
           <div className="stat-grid" style={{ marginBottom: "1.5rem" }}>

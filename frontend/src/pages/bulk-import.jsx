@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import PageHero from "../components/PageHero";
 import { IconCheck, IconAlertTriangle, IconDownload, IconX } from "../components/Icons";
 import { bulkImportStudents } from "../services/api";
+import DeterminateProgress from "../components/DeterminateProgress";
 
 // Required CSV columns — must match what the backend validates
 const REQUIRED_HEADERS = ["studentId", "name", "class"];
@@ -363,39 +364,12 @@ export default function BulkImportPage() {
             {/* Progress bar */}
             {uploading && (
               <div style={{ marginBottom: "1rem" }}>
-                <div
-                  role="progressbar"
-                  aria-valuenow={progress}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-label="Upload progress"
-                  style={{
-                    height: 8,
-                    borderRadius: 4,
-                    background: "var(--border, #e7e9f3)",
-                    overflow: "hidden",
-                    marginBottom: "0.4rem",
-                  }}
-                >
-                  <div
-                    style={{
-                      height: "100%",
-                      width: `${progress}%`,
-                      background: "var(--grad-brand, #059669)",
-                      transition: "width 0.2s ease",
-                      borderRadius: 4,
-                    }}
-                  />
-                </div>
-                <p
-                  style={{
-                    fontSize: "0.8125rem",
-                    color: "var(--text-muted)",
-                    margin: 0,
-                  }}
-                >
-                  Uploading… {progress}%
-                </p>
+                <DeterminateProgress
+                  value={progress}
+                  max={100}
+                  label="Uploading…"
+                  showPercent
+                />
               </div>
             )}
 
