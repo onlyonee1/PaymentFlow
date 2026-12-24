@@ -64,6 +64,20 @@ When **Ownership Check = Yes**, the controller must verify that the target resou
 
 ---
 
+### Audit export limits
+
+`GET /api/audit/export` streams records without buffering the full result set.
+The request is capped at 10,000 rows and a 366-day span. The JSON format is
+newline-delimited JSON (NDJSON); CSV remains a standard CSV download.
+
+| Scenario | HTTP status | Code |
+|---|---:|---|
+| `startDate` is after `endDate` | 400 | `INVALID_DATE_RANGE` |
+| Date span exceeds 366 days | 400 | `RANGE_TOO_LARGE` |
+| `limit` exceeds 10,000 | 400 | `ROW_LIMIT_EXCEEDED` |
+
+---
+
 ### Students (`/api/students/*`)
 
 | Method | Endpoint | Auth Level | Roles | Cross-School | Ownership Check |

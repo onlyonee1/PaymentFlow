@@ -65,6 +65,17 @@ Failed jobs include an `error` field:
 { "status": "failed", "error": "Aggregation exceeded time budget (15000 ms)" }
 ```
 
+### Date range validation
+
+Date-only report boundaries are resolved in the school's IANA timezone. The
+resulting UTC instants are used for both MongoDB filters and date buckets,
+including DST transition days.
+
+| Scenario | HTTP status | Code |
+|---|---:|---|
+| `startDate` is after `endDate` | 400 | `INVALID_DATE_RANGE` |
+| Range exceeds `REPORT_MAX_RANGE_DAYS` | 400 | `RANGE_TOO_LARGE` |
+
 ### `GET /api/reports/jobs/:jobId/download`
 Streams the report payload. Returns `409 Conflict` if the job is not yet complete.
 

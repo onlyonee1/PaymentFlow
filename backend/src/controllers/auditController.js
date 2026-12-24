@@ -1,6 +1,13 @@
 'use strict';
 
-const { getAuditLogs, getRecentAuditLogs, verifyAuditChain, exportAuditLogs } = require('../services/auditService');
+const auditService = require('../services/auditService');
+const {
+  getAuditLogs,
+  getRecentAuditLogs,
+  verifyAuditChain,
+  exportAuditLogs,
+  streamAuditLogs,
+} = auditService;
 
 /**
  * GET /api/audit-logs
@@ -88,18 +95,23 @@ async function exportAuditLogsEndpoint(req, res, next) {
       startDate, endDate, limit,
     } = req.query;
 
-    const logs = await exportAuditLogs({
+    const filters = {
       schoolId, action, targetType, performedBy, result,
       startDate, endDate, limit,
-    });
+    };
 
+    if (typeof streamAuditLogs === 'function') {
+      return await streamAuditExport({ res, format, filters });
+    }
+
+    // Compatibility fallback for callers that mock or provide only the legacy
+    // buffered service. Production uses streamAuditLogs above.
+    const logs = await exportAuditLogs(filters);
     if (format === 'json') {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Content-Disposition', 'attachment; filename="audit-export.json"');
       return res.json(logs);
     }
-
-    // Default: CSV
     const CSV_COLUMNS = [
       '_id', 'schoolId', 'action', 'targetType', 'targetId',
       'performedBy', 'result', 'errorMessage', 'ipAddress', 'createdAt',
@@ -126,6 +138,104 @@ async function exportAuditLogsEndpoint(req, res, next) {
     return res.send(csv);
   } catch (err) {
     next(err);
+  }
+}
+
+const CSV_COLUMNS = [
+  '_id', 'schoolId', 'action', 'targetType', 'targetId',
+  'performedBy', 'result', 'errorMessage', 'ipAddress', 'createdAt',
+];
+
+function escapeCsv(value) {
+  if (value == null) return '';
+  const str = String(value);
+  if (str.includes(',') || str.includes('\n') || str.includes('"')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function writeChunk(res, chunk) {
+  return new Promise((resolve, reject) => {
+    if (res.write(chunk) !== false) {
+      resolve();
+      return;
+    }
+    if (typeof res.once !== 'function') {
+      resolve();
+      return;
+    }
+
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = (err) => {
+      cleanup();
+      reject(err);
+    };
+    const cleanup = () => {
+      res.removeListener('drain', onDrain);
+      res.removeListener('error', onError);
+    };
+    res.once('drain', onDrain);
+    res.once('error', onError);
+  });
+}
+
+function addExportTrailers(res, status, rowCount, errorCode = null) {
+  if (typeof res.addTrailers !== 'function') return;
+  res.addTrailers({
+    'X-Export-Status': status,
+    'X-Export-Row-Count': String(rowCount),
+    ...(errorCode && { 'X-Export-Error': errorCode }),
+  });
+}
+
+async function streamAuditExport({ res, format, filters }) {
+  const isNdjson = format === 'json';
+  const extension = isNdjson ? 'ndjson' : 'csv';
+  res.setHeader('Content-Type', isNdjson ? 'application/x-ndjson' : 'text/csv');
+  res.setHeader('Content-Disposition', `attachment; filename="audit-export.${extension}"`);
+  res.setHeader('Trailer', 'X-Export-Status, X-Export-Row-Count, X-Export-Error');
+
+  let rowCount = 0;
+  let headersSent = false;
+  try {
+    if (!isNdjson) {
+      await writeChunk(res, `${CSV_COLUMNS.join(',')}\r\n`);
+      headersSent = true;
+    }
+
+    for await (const log of streamAuditLogs(filters)) {
+      const chunk = isNdjson
+        ? `${JSON.stringify(log)}\n`
+        : `${CSV_COLUMNS.map((col) => escapeCsv(log[col])).join(',')}\r\n`;
+      await writeChunk(res, chunk);
+      rowCount += 1;
+      headersSent = true;
+    }
+
+    addExportTrailers(res, 'success', rowCount);
+    res.end();
+  } catch (err) {
+    if (!headersSent && !res.headersSent) throw err;
+
+    const errorCode = err.code || 'STREAM_FAILED';
+    if (isNdjson) {
+      try {
+        await writeChunk(res, `${JSON.stringify({
+          type: 'export_metadata',
+          status: 'partial',
+          rows: rowCount,
+          error: errorCode,
+        })}\n`);
+      } catch (_) {
+        // The response is already unusable; trailers still carry the failure metadata.
+      }
+    }
+    addExportTrailers(res, 'partial', rowCount, errorCode);
+    res.end();
   }
 }
 

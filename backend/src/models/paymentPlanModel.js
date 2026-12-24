@@ -7,6 +7,7 @@ const installmentSchema = new mongoose.Schema(
   {
     amount: { type: Number, required: true, min: [0, 'Installment amount cannot be negative'] },
     dueDate: { type: Date, required: true },
+    anchorDate: { type: Date, default: null },
     paid: { type: Boolean, default: false },
     paidAt: { type: Date, default: null },
     paidAmount: { type: Number, default: 0 },
@@ -20,6 +21,9 @@ const paymentPlanSchema = new mongoose.Schema(
     studentId: { type: String, required: true, index: true },
     totalAmount: { type: Number, required: true, min: [0, 'Total amount cannot be negative'] },
     installments: { type: [installmentSchema], required: true, validate: { validator: (v) => v.length > 0, message: 'At least one installment is required' } },
+    scheduleAnchorDate: { type: Date, default: null },
+    scheduleFrequency: { type: String, default: null },
+    schedulePolicy: { type: String, enum: ['fixed-days', 'clamp-to-month'], default: 'fixed-days' },
     status: { type: String, enum: ['active', 'completed', 'cancelled'], default: 'active', index: true },
     createdAt: { type: Date, default: Date.now, index: true },
     updatedAt: { type: Date, default: Date.now },

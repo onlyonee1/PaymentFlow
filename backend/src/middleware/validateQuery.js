@@ -9,12 +9,16 @@ function validateQuery(schema, { includeDetails = false, legacyOffset = false } 
       const errors = error.details.map((detail) => ({
         field: detail.path.join('.') || 'query',
         message: detail.message,
+        ...(detail.context?.code && { code: detail.context.code }),
       }));
       const first = errors[0];
       const message = first.message.replace(/^"([^"]+)"/, '$1');
       return res.status(400).json({
         error: `Invalid query parameter: ${message.startsWith(first.field) ? message : `${first.field} (${message})`}`,
-        ...(includeDetails && { errors, code: 'VALIDATION_ERROR' }),
+        ...(includeDetails && {
+          errors,
+          code: first.code || 'VALIDATION_ERROR',
+        }),
       });
     }
 

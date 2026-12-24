@@ -31,16 +31,74 @@ const { validateDecimalAmount } = require('../utils/decimalPrecision');
  * @param {number} [intervalDays] - days between instalments (default: 30)
  * @returns {Array} instalments with dueDate resolved
  */
-function resolveInstalmentDueDates(instalments, startDate, intervalDays) {
-  const base     = startDate ? new Date(startDate) : new Date();
-  const interval = Number(intervalDays) || 30;
+function resolveInstalmentDueDates(instalments, startDate, intervalDays, frequencyOrOptions) {
+  const options = frequencyOrOptions && typeof frequencyOrOptions === 'object'
+    ? frequencyOrOptions
+    : { frequency: frequencyOrOptions };
+  const frequency = options.frequency !== undefined
+    ? options.frequency
+    : intervalDays === 'monthly' ? 'monthly' : null;
+  const base = startDate ? new Date(startDate) : new Date();
+  if (Number.isNaN(base.getTime())) {
+    throw new TypeError('Invalid startDate');
+  }
+
+  const interval = Number(options.intervalDays ?? intervalDays) || 30;
+  if (!Number.isFinite(interval) || interval < 1) {
+    throw new RangeError('intervalDays must be a positive number');
+  }
+
+  const normalizedFrequency = typeof frequency === 'string'
+    ? frequency.toLowerCase()
+    : frequency;
+  if (normalizedFrequency !== null &&
+      normalizedFrequency !== undefined &&
+      !['monthly', 'weekly', 'daily'].includes(normalizedFrequency) &&
+      typeof normalizedFrequency !== 'number') {
+    throw new RangeError('Unsupported payment plan frequency');
+  }
+
+  const fixedInterval = normalizedFrequency === 'weekly'
+    ? 7
+    : normalizedFrequency === 'daily'
+      ? 1
+      : typeof normalizedFrequency === 'number'
+        ? normalizedFrequency
+        : interval;
+
+  if (typeof fixedInterval === 'number' && (!Number.isFinite(fixedInterval) || fixedInterval < 1)) {
+    throw new RangeError('frequency must be a positive number of days');
+  }
+
+  const addMonthly = (index) => {
+    const targetMonth = base.getUTCMonth() + index;
+    const targetYear = base.getUTCFullYear() + Math.floor(targetMonth / 12);
+    const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+    const lastDay = new Date(Date.UTC(targetYear, normalizedMonth + 1, 0)).getUTCDate();
+    const day = Math.min(base.getUTCDate(), lastDay);
+    return new Date(Date.UTC(
+      targetYear,
+      normalizedMonth,
+      day,
+      base.getUTCHours(),
+      base.getUTCMinutes(),
+      base.getUTCSeconds(),
+      base.getUTCMilliseconds(),
+    ));
+  };
 
   return instalments.map((inst, i) => {
     if (inst.dueDate) {
-      return { ...inst, dueDate: new Date(inst.dueDate) };
+      const dueDate = new Date(inst.dueDate);
+      if (Number.isNaN(dueDate.getTime())) {
+        throw new TypeError('Invalid installment dueDate');
+      }
+      return { ...inst, dueDate };
     }
-    const due = new Date(base.getTime() + i * interval * 24 * 60 * 60 * 1000);
-    return { ...inst, dueDate: due };
+    const due = normalizedFrequency === 'monthly'
+      ? addMonthly(i)
+      : new Date(base.getTime() + i * fixedInterval * 86400000);
+    return { ...inst, dueDate: due, anchorDate: new Date(base) };
   });
 }
 
@@ -50,7 +108,7 @@ async function createPaymentPlan(req, res, next) {
   try {
     const { schoolId } = req;
     const { studentId } = req.params;
-    const { installments, startDate, intervalDays } = req.body;
+    const { installments, startDate, intervalDays, frequency } = req.body;
 
     if (!Array.isArray(installments) || installments.length === 0) {
       return res.status(400).json({ error: 'At least one installment is required', code: 'VALIDATION_ERROR' });
@@ -76,13 +134,35 @@ async function createPaymentPlan(req, res, next) {
 
     const totalAmount = normalizedInstallments.reduce((sum, installment) => sum.plus(installment.amount), new Decimal(0));
 
+    let resolvedInstallments;
+    try {
+      resolvedInstallments = resolveInstalmentDueDates(
+        normalizedInstallments,
+        startDate,
+        intervalDays,
+        frequency,
+      );
+    } catch (err) {
+      return res.status(400).json({
+        error: err.message,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+
+    const normalizedFrequency = typeof frequency === 'string' ? frequency.toLowerCase() : frequency;
+    const scheduleFrequency = frequency || (intervalDays ? `days:${intervalDays}` : 'days:30');
+    const schedulePolicy = normalizedFrequency === 'monthly' ? 'clamp-to-month' : 'fixed-days';
     const plan = await PaymentPlan.create({
       schoolId,
       studentId,
       totalAmount: totalAmount.toNumber(),
-      installments: normalizedInstallments.map(inst => ({
+      scheduleAnchorDate: startDate ? new Date(startDate) : null,
+      scheduleFrequency,
+      schedulePolicy,
+      installments: resolvedInstallments.map(inst => ({
         amount: inst.amount.toNumber(),
-        dueDate: new Date(inst.dueDate),
+        dueDate: inst.dueDate,
+        anchorDate: inst.anchorDate || null,
         paid: false,
         paidAmount: 0,
       })),
@@ -164,8 +244,8 @@ async function updateInstallmentStatus(req, res, next) {
       installment.paidAt = new Date();
     }
 
-    if (instalment.paid && !instalment.paidAt) {
-      instalment.paidAt = new Date();
+    if (installment.paid && !installment.paidAt) {
+      installment.paidAt = new Date();
     }
 
     // Auto-complete the plan when every instalment is paid.
@@ -183,9 +263,9 @@ async function updateInstallmentStatus(req, res, next) {
         targetType: 'payment_plan',
         details: {
           installmentIndex: idx,
-          paid: instalment.paid,
-          paidAmount: instalment.paidAmount,
-          outstandingBalance: Math.max(0, instalment.amount - instalment.paidAmount),
+          paid: installment.paid,
+          paidAmount: installment.paidAmount,
+          outstandingBalance: Math.max(0, installment.amount - installment.paidAmount),
         },
         result: 'success',
         ipAddress: req.auditContext.ipAddress,
