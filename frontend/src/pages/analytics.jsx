@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useId } from "react";
 import { useTranslation } from "react-i18next";
+import { useTheme } from "./_app";
 import PageHero from "../components/PageHero";
 import RequireAdmin from "../components/RequireAdmin";
 import {
@@ -16,12 +17,36 @@ import {
   transformCategorySplit,
   transformClassComparison,
   formatChartCsv,
+  seriesVisual,
+  GRIDLINE_COLORS,
 } from "../utils/chartTransforms";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
+function SeriesMarker({ visual, x, y, size, ...props }) {
+  const markerProps = {
+    fill: visual.color,
+    stroke: "var(--bg-surface, #ffffff)",
+    strokeWidth: 1.5,
+    tabIndex: 0,
+    role: "button",
+    style: { cursor: "pointer", outline: "none" },
+    ...props,
+  };
+
+  if (visual.marker === "square") {
+    return <rect x={x - size} y={y - size} width={size * 2} height={size * 2} {...markerProps} />;
+  }
+  if (visual.marker === "triangle") {
+    return <path d={`M ${x} ${y - size} L ${x - size} ${y + size} L ${x + size} ${y + size} Z`} {...markerProps} />;
+  }
+  return <circle cx={x} cy={y} r={size} {...markerProps} />;
+}
+
 export default function AnalyticsPage() {
   const { t } = useTranslation();
+  const { dark } = useTheme();
+  const chartTheme = dark ? "dark" : "light";
   const [summary, setSummary] = useState(null);
   const [volumeTrendRaw, setVolumeTrendRaw] = useState([]);
   const [classCompletionRaw, setClassCompletionRaw] = useState([]);
@@ -109,7 +134,9 @@ export default function AnalyticsPage() {
 
   // Transformed Chart Data
   const volumeData = transformVolumeTrend(volumeTrendRaw, fiatRate, 640, 260, 45);
-  const categoryData = transformCategorySplit(categorySplitRaw, 130, 130, 95, 55);
+  const categoryData = transformCategorySplit(categorySplitRaw, 130, 130, 95, 55, chartTheme);
+  const volumeSeries = [seriesVisual(chartTheme, 0), seriesVisual(chartTheme, 1)];
+  const classSeries = [seriesVisual(chartTheme, 2), seriesVisual(chartTheme, 3)];
   const classData = transformClassComparison(classCompletionRaw);
 
   // CSV Export Handler
@@ -438,11 +465,11 @@ export default function AnalyticsPage() {
 
             <div className="legend" style={{ marginBottom: "0.5rem" }}>
               <div className="legend-item">
-                <span className="legend-dot" style={{ background: "#4f46e5" }} />
+                <span className="legend-dot" style={{ background: volumeSeries[0].color }} />
                 <span>Volume (XLM)</span>
               </div>
               <div className="legend-item">
-                <span className="legend-dot" style={{ background: "#06b6d4" }} />
+                <span className="legend-dot" style={{ background: volumeSeries[1].color }} />
                 <span>Fiat Eqv ({fiatCurrency})</span>
               </div>
             </div>
@@ -470,7 +497,7 @@ export default function AnalyticsPage() {
                     const y = 260 - 45 - ratio * (260 - 90);
                     return (
                       <g key={ratio}>
-                        <line x1="45" y1={y} x2="595" y2={y} stroke="var(--border, #e5e7eb)" strokeDasharray="3 3" />
+                        <line x1="45" y1={y} x2="595" y2={y} stroke={GRIDLINE_COLORS[chartTheme]} strokeDasharray="3 3" />
                         <text x="40" y={y + 4} textAnchor="end" fontSize="10" fill="var(--text-muted, #6b7280)">
                           {(volumeData.maxAmount * ratio).toFixed(0)}
                         </text>
@@ -479,24 +506,25 @@ export default function AnalyticsPage() {
                   })}
 
                   {/* Area fill for XLM */}
-                  <path d={volumeData.areaXlm} fill="rgba(79, 70, 229, 0.12)" />
+                  <path d={volumeData.areaXlm} fill={volumeSeries[0].color} fillOpacity="0.12" />
 
                   {/* XLM Polyline */}
                   <polyline
                     fill="none"
-                    stroke="#4f46e5"
+                    stroke={volumeSeries[0].color}
                     strokeWidth="2.5"
                     strokeLinecap="round"
                     strokeLinejoin="round"
+                    strokeDasharray={volumeSeries[0].strokeDasharray}
                     points={volumeData.pointsXlm}
                   />
 
                   {/* Fiat Polyline */}
                   <polyline
                     fill="none"
-                    stroke="#06b6d4"
+                    stroke={volumeSeries[1].color}
                     strokeWidth="2"
-                    strokeDasharray="4 4"
+                    strokeDasharray={volumeSeries[1].strokeDasharray}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     points={volumeData.pointsFiat}
@@ -505,19 +533,23 @@ export default function AnalyticsPage() {
                   {/* Interactive Points */}
                   {volumeData.items.map((pt, idx) => (
                     <g key={idx}>
-                      <circle
-                        cx={pt.x}
-                        cy={pt.yXlm}
-                        r="4.5"
-                        fill="#4f46e5"
-                        stroke="#ffffff"
-                        strokeWidth="1.5"
-                        tabIndex={0}
-                        role="button"
+                      <SeriesMarker
+                        x={pt.x}
+                        y={pt.yXlm}
+                        size={4.5}
+                        visual={volumeSeries[0]}
                         aria-label={`Date: ${pt.date}, XLM: ${pt.xlm}, Fiat: $${pt.fiat}`}
                         onMouseEnter={() => setActivePoint(pt)}
                         onFocus={() => setActivePoint(pt)}
-                        style={{ cursor: "pointer", outline: "none" }}
+                      />
+                      <SeriesMarker
+                        x={pt.x}
+                        y={pt.yFiat}
+                        size={3.5}
+                        visual={volumeSeries[1]}
+                        aria-label={`Date: ${pt.date}, Fiat equivalent: $${pt.fiat}`}
+                        onMouseEnter={() => setActivePoint(pt)}
+                        onFocus={() => setActivePoint(pt)}
                       />
                       {/* X axis labels (sparse) */}
                       {idx % Math.ceil(volumeData.items.length / 6) === 0 && (
@@ -590,6 +622,7 @@ export default function AnalyticsPage() {
                       fill={slice.color}
                       stroke="var(--bg-surface, #ffffff)"
                       strokeWidth="2"
+                      strokeDasharray={slice.strokeDasharray}
                       tabIndex={0}
                       role="button"
                       aria-label={`${slice.category}: ${slice.amount} XLM (${slice.percent}%)`}
@@ -633,11 +666,11 @@ export default function AnalyticsPage() {
             </h2>
             <div className="legend">
               <div className="legend-item">
-                <span className="legend-dot" style={{ background: "#10b981" }} />
+                <span className="legend-dot" style={{ background: classSeries[0].color }} />
                 <span>Collected (Paid)</span>
               </div>
               <div className="legend-item">
-                <span className="legend-dot" style={{ background: "#f59e0b" }} />
+                <span className="legend-dot" style={{ background: classSeries[1].color }} />
                 <span>Outstanding (Unpaid)</span>
               </div>
             </div>
@@ -659,7 +692,7 @@ export default function AnalyticsPage() {
               >
                 <title>Collected vs Outstanding per Class</title>
                 {/* Baseline */}
-                <line x1="30" y1="200" x2={Math.max(classData.items.length * 90, 600) - 20} y2="200" stroke="var(--border, #e5e7eb)" />
+                <line x1="30" y1="200" x2={Math.max(classData.items.length * 90, 600) - 20} y2="200" stroke={GRIDLINE_COLORS[chartTheme]} />
 
                 {classData.items.map((c, idx) => {
                   const x = 50 + idx * 85;
@@ -675,7 +708,10 @@ export default function AnalyticsPage() {
                         y={200 - collectedH}
                         width={barWidth}
                         height={collectedH}
-                        fill="#10b981"
+                        fill={classSeries[0].color}
+                        stroke="var(--bg-surface, #ffffff)"
+                        strokeDasharray={classSeries[0].strokeDasharray}
+                        strokeWidth="1"
                         rx="3"
                         tabIndex={0}
                         role="button"
@@ -690,7 +726,10 @@ export default function AnalyticsPage() {
                         y={200 - outstandingH}
                         width={barWidth}
                         height={outstandingH}
-                        fill="#f59e0b"
+                        fill={classSeries[1].color}
+                        stroke="var(--bg-surface, #ffffff)"
+                        strokeDasharray={classSeries[1].strokeDasharray}
+                        strokeWidth="1"
                         rx="3"
                         tabIndex={0}
                         role="button"

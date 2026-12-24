@@ -55,6 +55,7 @@ All users, including those relying on assistive technology, must be able to comp
 
 - [ ] Every interactive element (button, input, link, toggle) has an accessible label — either visible text, `aria-label`, or `aria-labelledby`. Labels are verified with a screen reader or automated tool (e.g., axe, Lighthouse).
 - [ ] Status indicators (payment verified ✓, payment failed ✗, pending ⏳) use text or iconography in addition to color — color is never the sole differentiator.
+- [ ] Chart series colors meet at least 3:1 contrast against the plot surface, use line styles or markers as a second differentiator, and remain distinct from gridlines.
 - [ ] Focus is managed correctly: after a modal opens, focus moves to the modal; after it closes, focus returns to the triggering element.
 - [ ] The entire flow is keyboard-navigable: all actions can be triggered with `Tab`, `Enter`, and `Escape` alone.
 - [ ] Dynamic content changes (payment status updates via SSE, inline validation messages) are announced to screen readers via `aria-live` regions.

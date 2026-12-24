@@ -3,6 +3,9 @@ import {
   transformCategorySplit,
   transformClassComparison,
   formatChartCsv,
+  resolveSeriesPalette,
+  seriesVisual,
+  GRIDLINE_COLORS,
 } from "../chartTransforms";
 
 describe("chartTransforms utilities", () => {
@@ -58,6 +61,56 @@ describe("chartTransforms utilities", () => {
       expect(result.items[1].percent).toBe(25);
       expect(result.items[0].path).toMatch(/^M /);
       expect(result.items[0].color).toBeDefined();
+    });
+
+    it("uses the requested theme palette and keeps a non-color series treatment", () => {
+      const result = transformCategorySplit(
+        [
+          { category: "Tuition", totalAmount: 750 },
+          { category: "Transport", totalAmount: 250 },
+        ],
+        130,
+        130,
+        95,
+        55,
+        "dark",
+      );
+
+      expect(result.items.map(({ color }) => color)).toEqual(resolveSeriesPalette("dark").slice(0, 2));
+      expect(result.items[0].strokeDasharray).not.toBe(result.items[1].strokeDasharray);
+    });
+  });
+
+  describe("dark chart palette", () => {
+    function contrastRatio(hexA, hexB) {
+      function luminance(hex) {
+        const channels = hex.match(/[a-f\d]{2}/gi).map((part) => parseInt(part, 16) / 255);
+        const linear = channels.map((channel) =>
+          channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+        );
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      }
+
+      const values = [luminance(hexA), luminance(hexB)].sort((a, b) => b - a);
+      return (values[0] + 0.05) / (values[1] + 0.05);
+    }
+
+    it("provides separated series colors with at least 3:1 contrast on dark surfaces", () => {
+      const surface = "#111827";
+      const palette = resolveSeriesPalette("dark");
+
+      expect(new Set(palette).size).toBe(palette.length);
+      expect(palette.every((color) => contrastRatio(color, surface) >= 3)).toBe(true);
+      expect(palette).not.toContain(GRIDLINE_COLORS.dark);
+    });
+
+    it("varies line and marker treatment in addition to color", () => {
+      const first = seriesVisual("dark", 0);
+      const second = seriesVisual("dark", 1);
+
+      expect(first.color).not.toBe(second.color);
+      expect(first.strokeDasharray).not.toBe(second.strokeDasharray);
+      expect(first.marker).not.toBe(second.marker);
     });
   });
 

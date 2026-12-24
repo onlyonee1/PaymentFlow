@@ -6,16 +6,87 @@
  * and formats chart data for CSV export.
  */
 
-const PALETTE = [
-  "#4f46e5", // Indigo
-  "#06b6d4", // Cyan
-  "#10b981", // Emerald
-  "#f59e0b", // Amber
-  "#ef4444", // Rose
-  "#8b5cf6", // Purple
-  "#ec4899", // Pink
-  "#6b7280", // Gray
-];
+/**
+ * Series palettes per theme — Issue #982.
+ *
+ * The dark palette uses evenly spaced OKLCH hues and keeps ≥ 3:1 contrast
+ * against the chart surface (#111827), the WCAG non-text threshold for data
+ * visualization. The light palette keeps its historical colors.
+ *
+ * Colour is never the only distinguishing channel: `SERIES_LINE_STYLES` and
+ * `SERIES_MARKERS` rotate dash patterns and marker shapes per series index, so
+ * two adjacent series remain separable even for colour-blind users or when the
+ * palette repeats past 8 series.
+ */
+export const SERIES_PALETTES = Object.freeze({
+  light: [
+    "#4f46e5", // Indigo
+    "#06b6d4", // Cyan
+    "#10b981", // Emerald
+    "#f59e0b", // Amber
+    "#ef4444", // Rose
+    "#8b5cf6", // Purple
+    "#ec4899", // Pink
+    "#6b7280", // Gray
+  ],
+  dark: [
+    "#ED9CB5", // Rose
+    "#EDA382", // Orange
+    "#D0B56A", // Gold
+    "#9CC685", // Green
+    "#66CCBA", // Teal
+    "#6AC5E8", // Cyan
+    "#9EB5F8", // Blue
+    "#D0A4E4", // Violet
+  ],
+});
+
+const SERIES_LINE_STYLES = Object.freeze([
+  "",          // solid
+  "6 3",       // long dash
+  "2 4",       // dotted
+  "10 3 2 3",  // dash-dot
+]);
+
+const SERIES_MARKERS = Object.freeze(["circle", "square", "triangle"]);
+
+/**
+ * Resolves the series palette for a theme.
+ *
+ * @param {string} [theme="light"] - "light" | "dark"
+ * @returns {string[]} Array of series colors in index order
+ */
+export function resolveSeriesPalette(theme) {
+  return SERIES_PALETTES[theme] || SERIES_PALETTES.light;
+}
+
+/**
+ * Returns the full visual treatment (colour + line style + marker) for a
+ * series index in a given theme. Dash and marker rotate with the index so two
+ * series never rely on colour alone to be told apart.
+ *
+ * @param {string} [theme="light"] - "light" | "dark"
+ * @param {number} [index=0] - Series index
+ * @returns {{ color: string, strokeDasharray: string, marker: string }}
+ */
+export function seriesVisual(theme, index = 0) {
+  const palette = resolveSeriesPalette(theme);
+  const i = Math.abs(Number(index)) || 0;
+  return {
+    color: palette[i % palette.length],
+    strokeDasharray: SERIES_LINE_STYLES[i % SERIES_LINE_STYLES.length],
+    marker: SERIES_MARKERS[i % SERIES_MARKERS.length],
+  };
+}
+
+/**
+ * Gridline colour per theme — kept visually distinct from every series colour
+ * of the same theme (see the dark-mode analytics Storybook snapshot).
+ */
+export const GRIDLINE_COLORS = Object.freeze({
+  light: "#e2e8f0",
+  dark: "#263149",
+});
 
 /**
  * Transforms volume trend data for line charts.
@@ -96,7 +167,7 @@ export function transformVolumeTrend(data = [], fiatRate = 0.12, width = 600, he
  * @param {number} [radius=90]
  * @param {number} [innerRadius=50]
  */
-export function transformCategorySplit(data = [], cx = 120, cy = 120, radius = 90, innerRadius = 50) {
+export function transformCategorySplit(data = [], cx = 120, cy = 120, radius = 90, innerRadius = 50, theme = "light") {
   if (!Array.isArray(data) || data.length === 0) {
     return { items: [], totalAmount: 0, isEmpty: true };
   }
@@ -145,7 +216,7 @@ export function transformCategorySplit(data = [], cx = 120, cy = 120, radius = 9
       category: d.category || "General",
       amount,
       percent: parseFloat(percent.toFixed(1)),
-      color: PALETTE[idx % PALETTE.length],
+      ...seriesVisual(theme, idx),
       path,
       count: d.count || 0,
     };
