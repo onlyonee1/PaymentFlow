@@ -93,7 +93,8 @@ describe('#802 — streaming parse avoids buffering whole file', () => {
   });
 
   it('streams CSV through csv-parser without loading entire file', () => {
-    expect(MIDDLEWARE_SRC).toContain('.pipe(csv())');
+    expect(MIDDLEWARE_SRC).toContain('parser = csv({ maxRowBytes:');
+    expect(MIDDLEWARE_SRC).toContain('.pipe(parser)');
   });
 });
 

@@ -55,6 +55,7 @@ async function getImportJobStatus(req, res, next) {
       succeededRows: job.createdRows,
       failedRows: job.failedRows,
       progressPercent,
+      failuresByCategory: job.failuresByCategory || {},
       errors: job.errors || [],
       startedAt: job.startedAt,
       completedAt: job.completedAt,

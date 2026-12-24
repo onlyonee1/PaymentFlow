@@ -1,15 +1,15 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import PageHero from "../components/PageHero";
 import { IconCheck, IconAlertTriangle, IconDownload, IconX } from "../components/Icons";
-import { bulkImportStudents } from "../services/api";
+import { bulkImportStudents, getStudentImportStatus } from "../services/api";
 
 // Required CSV columns — must match what the backend validates
 const REQUIRED_HEADERS = ["studentId", "name", "class"];
 
-// Match the server-side default from streamingCsvUpload.js (CSV_MAX_SIZE_BYTES, default 5 MB)
+// Match the server-side default from streamingCsvUpload.js (CSV_MAX_SIZE_BYTES, default 10 MB)
 const MAX_FILE_SIZE = parseInt(
-  process.env.NEXT_PUBLIC_CSV_MAX_SIZE_BYTES || "5242880",
+  process.env.NEXT_PUBLIC_CSV_MAX_SIZE_BYTES || "10485760",
   10
 );
 
@@ -47,12 +47,14 @@ export default function BulkImportPage() {
   const [headerError, setHeaderError] = useState(null);
   const [sizeError, setSizeError]     = useState(null);
   const [uploading, setUploading]     = useState(false);
+  const [processing, setProcessing] = useState(false);
   const [progress, setProgress]       = useState(0);
   const [result, setResult]           = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [parsedRows, setParsedRows]   = useState([]);
 
   const abortRef    = useRef(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
   const fileInputRef = useRef(null);
 
   // ── File validation ────────────────────────────────────────────────────────
@@ -109,10 +111,8 @@ export default function BulkImportPage() {
       setParsedRows(rows);
       setFile(f);
     };
-    // Read first 64 KB — enough to parse headers and a reasonable chunk of rows
-    reader.readAsText(f.slice(0, 65536));
-    // Keep a reference to the full file for the actual upload
-    setFile(f);
+    reader.onerror = () => setHeaderError("Could not read CSV file.");
+    reader.readAsText(f);
   }, []);
 
   // ── Drag & drop ────────────────────────────────────────────────────────────
@@ -126,10 +126,11 @@ export default function BulkImportPage() {
     (e) => {
       e.preventDefault();
       setDragOver(false);
+      if (uploading) return;
       const f = e.dataTransfer.files[0];
       if (f) validateAndSetFile(f);
     },
-    [validateAndSetFile]
+    [validateAndSetFile, uploading]
   );
 
   const handleFileChange = (e) => {
@@ -150,6 +151,7 @@ export default function BulkImportPage() {
     const controller = new AbortController();
     abortRef.current = controller;
 
+    let jobId;
     const formData = new FormData();
     formData.append("file", file);
 
@@ -162,9 +164,40 @@ export default function BulkImportPage() {
         },
         signal: controller.signal,
       });
-      setResult(data);
+      jobId = data.jobId;
+      if (jobId) {
+        setProcessing(true);
+        setProgress(0);
+        while (!controller.signal.aborted) {
+          const { data: job } = await getStudentImportStatus(jobId, controller.signal);
+          setProgress(job.progressPercent);
+          if (job.status === "failed") {
+            setUploadError("Import failed. Check which students were added before retrying.");
+            return;
+          }
+          if (job.status === "completed") {
+            setResult({
+              total: job.totalRows, created: job.createdRows, failed: job.failedRows,
+              details: job.errors, failuresByCategory: job.failuresByCategory,
+            });
+            break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 1500));
+        }
+        if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
+      } else {
+        setResult(data);
+      }
       setProgress(100);
     } catch (err) {
+      if (jobId) {
+        setUploadError("Stopped tracking this import. It may still be running. Check students before retrying.");
+        return;
+      }
+      if (Array.isArray(err.response?.data?.details)) {
+        setResult(err.response.data);
+        return;
+      }
       const isCancelled =
         err.name === "CanceledError" ||
         err.name === "AbortError" ||
@@ -175,6 +208,7 @@ export default function BulkImportPage() {
           : err.response?.data?.error || err.message || "Upload failed. Please try again."
       );
     } finally {
+      setProcessing(false);
       setUploading(false);
       abortRef.current = null;
     }
@@ -377,7 +411,7 @@ export default function BulkImportPage() {
                     margin: 0,
                   }}
                 >
-                  Uploading… {progress}%
+                  {processing ? "Processing…" : "Uploading…"} {progress}%
                 </p>
               </div>
             )}
@@ -395,6 +429,9 @@ export default function BulkImportPage() {
                   Import complete: <strong>{result.created ?? 0}</strong> imported,{" "}
                   <strong>{result.failed ?? 0}</strong> failed
                   {result.total ? ` out of ${result.total} rows` : ""}.
+                  {Object.entries(result.failuresByCategory || {}).map(([key, count]) => (
+                    <span key={key}> {key} ({count})</span>
+                  ))}
                 </span>
               </div>
             )}
@@ -407,7 +444,7 @@ export default function BulkImportPage() {
                 disabled={!canUpload}
                 aria-busy={uploading}
               >
-                {uploading ? "Uploading…" : "Upload CSV"}
+                {processing ? "Processing…" : uploading ? "Uploading…" : "Upload CSV"}
               </button>
 
               {uploading && (
@@ -417,7 +454,7 @@ export default function BulkImportPage() {
                   style={{ color: "var(--danger, #dc2626)" }}
                 >
                   <IconX size={14} />
-                  {" "}Cancel
+                  {" "}{processing ? "Stop tracking" : "Cancel"}
                 </button>
               )}
 
@@ -446,7 +483,7 @@ export default function BulkImportPage() {
                 style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}
               >
                 <IconAlertTriangle size={15} />
-                Failed Rows ({failedRows.length})
+                Failed Rows ({failedRows.length} of {result.failed} shown)
               </div>
             </div>
             <div style={{ overflowX: "auto" }}>
@@ -457,7 +494,8 @@ export default function BulkImportPage() {
                 <thead>
                   <tr>
                     <th scope="col">CSV Row</th>
-                    <th scope="col">Student ID</th>
+                    <th scope="col">Field</th>
+                    <th scope="col">Value</th>
                     <th scope="col">Error</th>
                     <th scope="col">Code</th>
                   </tr>
@@ -466,7 +504,8 @@ export default function BulkImportPage() {
                   {failedRows.map((d, i) => (
                     <tr key={i}>
                       <td>{d.row}</td>
-                      <td className="col-mono">{d.studentId || "—"}</td>
+                      <td>{d.field || "—"}</td>
+                      <td className="col-mono">{d.rawValue || "—"}</td>
                       <td
                         style={{
                           color: "var(--danger, #dc2626)",

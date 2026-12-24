@@ -41,7 +41,7 @@ jest.mock('../backend/src/utils/logger', () => ({
 const { bulkImportStudents } = require('../backend/src/controllers/studentController');
 
 function makeReq(students) {
-  return { schoolId: 'SCH1', body: { students }, file: null, auditContext: null };
+  return { schoolId: 'SCH1', school: { schoolId: 'SCH1', subscriptionTier: 'enterprise' }, body: { students }, file: null, auditContext: null };
 }
 function makeRes() {
   const res = {};
@@ -114,6 +114,37 @@ describe('#797 — bulk import uses insertMany, not sequential inserts', () => {
     const result = res.json.mock.calls[0][0];
     expect(result.created).toBe(1);
     const dup = result.details.find(d => d.code === 'DUPLICATE_STUDENT_ID');
-    expect(dup).toBeDefined();
+    expect(dup).toMatchObject({ row: 3, field: 'studentId', rawValue: rows[1].studentId });
+    expect(result.failuresByCategory).toEqual({ duplicate: 1 });
+  });
+
+  it('counts write failures beyond the detail limit without exposing database messages', async () => {
+    const rows = generateRows(101);
+    mockInsertMany.mockRejectedValueOnce({
+      writeErrors: rows.map((_, index) => ({ index, code: 121, message: 'private data' })),
+    });
+    const res = makeRes();
+    await bulkImportStudents(makeReq(rows), res, jest.fn());
+    const result = res.json.mock.calls[0][0];
+    expect(result.failed).toBe(101);
+    expect(result.failuresByCategory).toEqual({ insert: 101 });
+    expect(result.details).toHaveLength(100);
+    expect(JSON.stringify(result)).not.toContain('private data');
+
+  });
+
+  it('groups validation, missing fee and quota failures and bounds raw values', async () => {
+    const rows = generateRows(4);
+    rows[0].studentId = 'x'.repeat(150);
+    rows[1].class = 'Unknown';
+    const req = makeReq(rows);
+    req.school.studentQuota = 1;
+    const res = makeRes();
+    await bulkImportStudents(req, res, jest.fn());
+    const result = res.json.mock.calls[0][0];
+    expect(result.failuresByCategory).toEqual({ validation: 1, fee: 1, quota: 1 });
+    expect(result.details[0].rawValue).toHaveLength(120);
+    expect(result.details[1].rawValue).toBe('Unknown');
+    expect(result.details[2].rawValue).toBe('');
   });
 });

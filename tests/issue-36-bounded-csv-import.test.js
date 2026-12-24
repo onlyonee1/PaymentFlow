@@ -60,17 +60,17 @@ describe('AC1: Oversized files fail early (before rows are parsed)', () => {
     expect(MIDDLEWARE_SRC).toContain('CSV_TOO_LARGE');
   });
 
-  it('reads CSV_MAX_SIZE_BYTES from environment with 5 MB default', () => {
+  it('reads CSV_MAX_SIZE_BYTES from environment with 10 MB default', () => {
     expect(MIDDLEWARE_SRC).toContain('CSV_MAX_SIZE_BYTES');
-    expect(MIDDLEWARE_SRC).toContain('5 * 1024 * 1024');
+    expect(MIDDLEWARE_SRC).toContain('10 * 1024 * 1024');
   });
 
-  it('rejects the request stream (req.destroy) on size exceeded', () => {
-    expect(MIDDLEWARE_SRC).toContain('req.destroy()');
+  it('aborts GridFS writes on rejected uploads', () => {
+    expect(MIDDLEWARE_SRC).toContain('uploadStream.abort()');
   });
 
   it('listens to the Busboy limit event to detect oversized uploads', () => {
-    expect(MIDDLEWARE_SRC).toContain("bb.on('limit'");
+    expect(MIDDLEWARE_SRC).toContain("file.on('limit'");
   });
 });
 
@@ -84,8 +84,8 @@ describe('AC2: Row limit and per-row error handling', () => {
     expect(MIDDLEWARE_SRC).toContain('CSV_TOO_MANY_ROWS');
   });
 
-  it('destroys the file stream when row limit is exceeded', () => {
-    expect(MIDDLEWARE_SRC).toContain('file.destroy()');
+  it('stops the parser when row limit is exceeded', () => {
+    expect(MIDDLEWARE_SRC).toContain('parser?.destroy()');
   });
 
   it('returns HTTP 400 when row count is exceeded', () => {
@@ -103,7 +103,7 @@ describe('AC2: Row limit and per-row error handling', () => {
   });
 
   it('pipes file through csv-parser without buffering the whole file', () => {
-    expect(MIDDLEWARE_SRC).toContain('.pipe(csv())');
+    expect(MIDDLEWARE_SRC).toContain('.pipe(parser)');
   });
 
   it('uses Busboy for multipart streaming (no multer/full-file buffering)', () => {
@@ -131,8 +131,8 @@ describe('Header validation: missing required columns rejected early', () => {
     expect(MIDDLEWARE_SRC).toContain('missingColumns');
   });
 
-  it('performs header check on the first row (headersValidated flag)', () => {
-    expect(MIDDLEWARE_SRC).toContain('headersValidated');
+  it('validates headers on the parser header event', () => {
+    expect(MIDDLEWARE_SRC).toContain(".on('headers',");
   });
 
   it('accepts a requiredHeaders option (array)', () => {
@@ -144,10 +144,8 @@ describe('Header validation: missing required columns rejected early', () => {
     expect(MIDDLEWARE_SRC).toContain('req.csvHeaders');
   });
 
-  it('destroys the file stream when required headers are missing', () => {
-    // file.destroy() is called for every early-abort path
-    const occurrences = (MIDDLEWARE_SRC.match(/file\.destroy\(\)/g) || []).length;
-    expect(occurrences).toBeGreaterThanOrEqual(1);
+  it('rejects missing required headers', () => {
+    expect(MIDDLEWARE_SRC).toMatch(/if \(missingColumns.length > 0\) \{\s*fail\(400,/);
   });
 
   it('bulk import route passes required student headers to middleware', () => {
@@ -161,8 +159,9 @@ describe('Header validation: missing required columns rejected early', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('AC3: Successful imports expose progress and a final summary', () => {
-  it('attaches parsed rows to req.parsedRows for downstream controller use', () => {
-    expect(MIDDLEWARE_SRC).toContain('req.parsedRows = rows');
+  it('passes the GridFS ID and row count to the controller', () => {
+    expect(MIDDLEWARE_SRC).toContain('req.csvFileId = uploadStream.id');
+    expect(MIDDLEWARE_SRC).toContain('req.csvRowCount = rowCount');
   });
 
   it('import job model has status field with lifecycle enum', () => {
@@ -201,8 +200,8 @@ describe('AC3: Successful imports expose progress and a final summary', () => {
   });
 
   it('import job status route is registered in studentRoutes before /:studentId', () => {
-    const importRoutePos = ROUTE_SRC.indexOf('/import/:jobId');
-    const studentIdRoutePos = ROUTE_SRC.indexOf('/:studentId');
+    const importRoutePos = ROUTE_SRC.indexOf("router.get('/import/:jobId'");
+    const studentIdRoutePos = ROUTE_SRC.indexOf("router.get('/:studentId'");
     expect(importRoutePos).toBeGreaterThan(-1);
     expect(studentIdRoutePos).toBeGreaterThan(-1);
     expect(importRoutePos).toBeLessThan(studentIdRoutePos);

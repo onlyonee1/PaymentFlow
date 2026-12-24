@@ -588,7 +588,7 @@ async function getPaymentSummary(req, res, next) {
 const CSV_MAX_SIZE_BYTES = parseInt(process.env.CSV_MAX_SIZE_BYTES, 10) || 5 * 1024 * 1024; // 5 MB
 const CSV_MAX_ROWS = parseInt(process.env.CSV_MAX_ROWS, 10) || 10000;
 const CSV_MAX_COLUMNS = parseInt(process.env.CSV_MAX_COLUMNS, 10) || 20;
-const BULK_IMPORT_MAX_FAILURES = parseInt(process.env.BULK_IMPORT_MAX_FAILURES, 10) || 100;
+const { maxFailures: BULK_IMPORT_MAX_FAILURES, safeRawValue, failureCategory } = require('../utils/studentImportErrors');
 
 function parseCsvBuffer(buffer) {
   return new Promise((resolve, reject) => {
@@ -720,14 +720,19 @@ async function bulkImportStudents(req, res, next) {
       return res.status(400).json({ error: 'No student records found in input', code: 'VALIDATION_ERROR' });
     }
 
-    const results = { total: rows.length, created: 0, failed: 0, details: [] };
-
+    const results = { total: rows.length, created: 0, failed: 0, details: [], failuresByCategory: {} };
+    const recordFailure = (detail) => {
+      const category = failureCategory(detail.code);
+      results.failed++;
+      results.failuresByCategory[category] = (results.failuresByCategory[category] || 0) + 1;
+      if (results.details.length < BULK_IMPORT_MAX_FAILURES) results.details.push(detail);
+    };
     const usage = await quotaUsage(req.school);
     const quotaRemaining = usage.limit === null ? Infinity : usage.limit - usage.used;
 
     // Pre-fetch fee structures for all unique class names (one query per unique class, not per row)
-    const uniqueClasses = [...new Set(rows.map(r => r.class?.trim()).filter(Boolean))];
-    const feeStructureMap = {};
+    const uniqueClasses = [...new Set(rows.map(r => typeof r?.class === 'string' ? r.class.trim() : null).filter(Boolean))];
+    const feeStructureMap = Object.create(null);
     if (uniqueClasses.length > 0) {
       const feeStructures = await FeeStructure.find({
         schoolId,
@@ -743,20 +748,17 @@ async function bulkImportStudents(req, res, next) {
     const validatedRows = [];
     let quotaExceededAt = -1;
     for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
+      const row = rows[i] || {};
       const { errors: validationErrors, fieldErrors } = validateStudentRow(row);
 
       if (validationErrors.length > 0) {
-        results.failed++;
-        if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-          results.details.push({
-            row: i + 2,
-            studentId: row.studentId || null,
-            error: validationErrors[0],
-            field: fieldErrors[0]?.field || null,
-            code: 'VALIDATION_ERROR',
-          });
-        }
+        recordFailure({
+          row: i + 2,
+          error: validationErrors[0],
+          field: fieldErrors[0]?.field || null,
+          code: 'VALIDATION_ERROR',
+          rawValue: safeRawValue(fieldErrors[0]?.field, row[fieldErrors[0]?.field]),
+        });
         continue;
       }
 
@@ -766,15 +768,13 @@ async function bulkImportStudents(req, res, next) {
       }
 
       if (quotaExceededAt !== -1 && i >= quotaExceededAt) {
-        results.failed++;
-        if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-          results.details.push({
-            row: i + 2,
-            studentId: row.studentId,
-            error: `School has reached maximum student quota of ${usage.limit}`,
-            code: 'STUDENT_QUOTA_EXCEEDED',
-          });
-        }
+        recordFailure({
+          row: i + 2,
+          error: `School has reached maximum student quota of ${usage.limit}`,
+          field: null,
+          rawValue: '',
+          code: 'STUDENT_QUOTA_EXCEEDED',
+        });
         continue;
       }
 
@@ -784,16 +784,13 @@ async function bulkImportStudents(req, res, next) {
       }
 
       if (assignedFee == null) {
-        results.failed++;
-        if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-          results.details.push({
-            row: i + 2,
-            studentId: row.studentId,
-            error: `No feeAmount provided and no fee structure found for class "${row.class}"`,
-            field: 'class',
-            code: 'FEE_STRUCTURE_NOT_FOUND',
-          });
-        }
+        recordFailure({
+          row: i + 2,
+          error: 'No feeAmount provided and no fee structure found for this class',
+          field: 'class',
+          rawValue: safeRawValue('class', row.class),
+          code: 'FEE_STRUCTURE_NOT_FOUND',
+        });
         continue;
       }
 
@@ -817,57 +814,45 @@ async function bulkImportStudents(req, res, next) {
 
     // Process validated rows in chunks using insertMany with ordered: false
     const CHUNK_SIZE = 500;
+    const createdDetails = [];
     for (let i = 0; i < validatedRows.length; i += CHUNK_SIZE) {
       const chunk = validatedRows.slice(i, i + CHUNK_SIZE);
+      let inserted;
+      const failedIndexes = new Set();
       try {
-        const inserted = await Student.insertMany(chunk, { ordered: false });
-        results.created += inserted.length;
-        inserted.forEach(student => {
-          if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-            const originalRow = chunk.find(r => r.studentId === student.studentId);
-            results.details.push({
-              row: originalRow.index + 2,
-              studentId: student.studentId,
-              status: 'created',
-              _id: student._id,
-            });
-          }
-        });
+        inserted = await Student.insertMany(chunk, { ordered: false });
       } catch (err) {
-        // insertMany with ordered: false throws a BulkWriteError with insertedDocs and writeErrors
-        if (err.insertedDocs) {
-          results.created += err.insertedDocs.length;
-          err.insertedDocs.forEach(student => {
-            if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-              const originalRow = chunk.find(r => r.studentId === student.studentId);
-              results.details.push({
-                row: originalRow.index + 2,
-                studentId: student.studentId,
-                status: 'created',
-                _id: student._id,
-              });
-            }
-          });
-        }
-        if (err.writeErrors) {
-          err.writeErrors.forEach(writeErr => {
-            if (results.details.length < BULK_IMPORT_MAX_FAILURES) {
-              const failedRow = chunk[writeErr.index];
-              results.failed++;
-              const message = writeErr.err.code === 11000
-                ? 'Student ID already exists in this school'
-                : writeErr.err.message;
-              results.details.push({
-                row: failedRow.index + 2,
-                studentId: failedRow.studentId,
-                error: message,
-                code: writeErr.err.code === 11000 ? 'DUPLICATE_STUDENT_ID' : 'INSERT_ERROR',
-              });
-            }
+        if (!err.writeErrors?.length) throw err;
+        inserted = err.insertedDocs || [];
+        for (const writeErr of err.writeErrors) {
+          const failedRow = chunk[writeErr.index];
+          if (!failedRow) throw err;
+          failedIndexes.add(writeErr.index);
+          const duplicate = (writeErr.code ?? writeErr.err?.code) === 11000;
+          recordFailure({
+            row: failedRow.index + 2,
+            field: duplicate ? 'studentId' : null,
+            rawValue: duplicate ? safeRawValue('studentId', rows[failedRow.index].studentId) : '',
+            error: duplicate ? 'Student ID already exists in this school' : 'Could not insert student',
+            code: duplicate ? 'DUPLICATE_STUDENT_ID' : 'INSERT_ERROR',
           });
         }
       }
+
+      results.created += inserted.length;
+      const originals = new Map(chunk.filter((_, j) => !failedIndexes.has(j)).map(r => [r.studentId, r]));
+      for (const student of inserted) {
+        if (createdDetails.length >= BULK_IMPORT_MAX_FAILURES) break;
+        createdDetails.push({
+          row: originals.get(student.studentId).index + 2,
+          studentId: student.studentId,
+          status: 'created',
+          _id: student._id,
+        });
+      }
     }
+    // Prioritize failures even when earlier chunks filled the detail limit.
+    results.details.push(...createdDetails.slice(0, BULK_IMPORT_MAX_FAILURES - results.details.length));
 
     del(KEYS.studentsAll());
 

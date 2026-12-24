@@ -14,7 +14,7 @@ const { startWorker: startQueueWorker, closeQueue } = require('../queue/studentI
 const logger = require('../utils/logger');
 
 const BATCH_SIZE = 500;
-const MAX_ERRORS = 100;
+const { maxFailures, safeRawValue, failureCategory } = require('../utils/studentImportErrors');
 const STUDENT_ID_RE = /^[A-Za-z0-9_-]{3,20}$/;
 
 function validateRow(row) {
@@ -60,28 +60,32 @@ async function insertBatch(jobId, schoolId, rows, limit, quotaRemaining) {
   const existing = await Student.find({ schoolId, studentId: { $in: studentIds } }).select('studentId').lean();
   const existingIds = new Set(existing.map((item) => item.studentId));
   const seenIds = new Set();
-  const outcomes = [];
+  const failed = [];
+  const increments = {};
+  function recordFailure(row, data, detail) {
+    const key = 'failuresByCategory.' + failureCategory(detail.code);
+    increments[key] = (increments[key] || 0) + 1;
+    failed.push({ row, ...detail, rawValue: safeRawValue(detail.field, data?.[detail.field]) });
+  }
   const inserts = [];
   let remainingQuota = quotaRemaining;
 
   for (const { data, rowNumber } of rows) {
     const invalid = validateRow(data);
     if (invalid) {
-      outcomes.push({ row: rowNumber, studentId: data?.studentId || null, ...invalid });
+      recordFailure(rowNumber, data, invalid);
       continue;
     }
 
     const studentId = data.studentId.trim();
     if (existingIds.has(studentId) || seenIds.has(studentId)) {
-      outcomes.push({ row: rowNumber, studentId, error: 'Student ID already exists in this school', code: 'DUPLICATE_STUDENT_ID' });
+      recordFailure(rowNumber, data, { field: 'studentId', error: 'Student ID already exists in this school', code: 'DUPLICATE_STUDENT_ID' });
       continue;
     }
     seenIds.add(studentId);
 
     if (remainingQuota <= 0) {
-      outcomes.push({
-        row: rowNumber,
-        studentId,
+      recordFailure(rowNumber, data, {
         error: `School has reached maximum student quota of ${limit}`,
         code: 'STUDENT_QUOTA_EXCEEDED',
       });
@@ -90,11 +94,9 @@ async function insertBatch(jobId, schoolId, rows, limit, quotaRemaining) {
 
     let feeAmount = data.feeAmount != null && data.feeAmount !== '' ? Number(data.feeAmount) : feeByClass.get(data.class.trim());
     if (feeAmount == null) {
-      outcomes.push({
-        row: rowNumber,
-        studentId,
+      recordFailure(rowNumber, data, {
         field: 'class',
-        error: `No feeAmount provided and no fee structure found for class "${data.class.trim()}"`,
+        error: 'No feeAmount provided and no fee structure found for this class',
         code: 'FEE_STRUCTURE_NOT_FOUND',
       });
       continue;
@@ -112,11 +114,9 @@ async function insertBatch(jobId, schoolId, rows, limit, quotaRemaining) {
       parentPhone: encryptStudentPii(parentPhone),
       parentEmailHash: hashParentEmail(parentEmail),
     });
-    outcomes.push({ row: rowNumber, studentId, created: true });
     remainingQuota--;
   }
 
-  const failed = outcomes.filter((outcome) => !outcome.created);
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
@@ -128,8 +128,9 @@ async function insertBatch(jobId, schoolId, rows, limit, quotaRemaining) {
             processedRows: rows.length,
             createdRows: inserts.length,
             failedRows: failed.length,
+            ...increments,
           },
-          ...(failed.length ? { $push: { errors: { $each: failed, $slice: -MAX_ERRORS } } } : {}),
+          ...(failed.length ? { $push: { errors: { $each: failed, $slice: maxFailures } } } : {}),
         },
         { session }
       );

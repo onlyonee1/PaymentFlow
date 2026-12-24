@@ -42,13 +42,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        uses: actions/checkout@v4
 
       - name: Build backend Docker image
         run: docker build -t paymentflow/backend:scan ./backend
 
       - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8  # v0.30.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: paymentflow/backend:scan
           format: 'sarif'
@@ -59,14 +59,14 @@ jobs:
 
       - name: Upload backend SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@fca7ace96b7d713c7f8f6e1b3ddb97d55e2df397  # v3.28.16
+        uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: 'trivy-backend.sarif'
           category: 'container-backend'
 
       - name: Upload backend scan results as artifact
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: trivy-backend-sarif
           path: trivy-backend.sarif
@@ -84,7 +84,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        uses: actions/checkout@v4
 
       - name: Build frontend Docker image
         run: |
@@ -94,7 +94,7 @@ jobs:
             ./frontend
 
       - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8  # v0.30.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: paymentflow/frontend:scan
           format: 'sarif'
@@ -105,14 +105,14 @@ jobs:
 
       - name: Upload frontend SARIF to GitHub Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@fca7ace96b7d713c7f8f6e1b3ddb97d55e2df397  # v3.28.16
+        uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: 'trivy-frontend.sarif'
           category: 'container-frontend'
 
       - name: Upload frontend scan results as artifact
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: trivy-frontend-sarif
           path: trivy-frontend.sarif
