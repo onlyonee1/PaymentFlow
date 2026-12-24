@@ -295,4 +295,18 @@ All incident actions must satisfy the following to be considered auditable:
 
 ---
 
+---
+
+## 12. Chaos Drill Review
+
+After each quarterly chaos drill, an on-call engineer must:
+
+1. Open the drill run artifact and confirm all three scenarios (Redis, MongoDB, Horizon) passed.
+2. If any scenario failed, the auto-opened GitHub issue tracks the follow-up. Link it here.
+3. Review SLO impact thresholds in `docs/slo-definitions.md` and confirm the degradation behaviour matches expectations.
+4. Update this checklist if the drill reveals a gap in the response procedure.
+5. Record the drill date and outcome in the quarterly review log at `docs/chaos-drill-runbook.md`.
+
+---
+
 *Last reviewed: 2026-09-27. Review this document after every SEV-1 incident and at least every 6 months.*

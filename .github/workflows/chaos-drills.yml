@@ -1,0 +1,114 @@
+name: Chaos Drills
+
+on:
+  schedule:
+    # Quarterly: 02:00 UTC on the 15th of Jan, Apr, Jul, Oct
+    - cron: '0 2 15 1,4,7,10 *'
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: 'Scenario to run (all | redis | mongodb | horizon)'
+        required: false
+        default: 'all'
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  chaos-drill:
+    name: Chaos drill — ${{ github.event.inputs.scenario || 'all' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.2
+        with:
+          path: |
+            node_modules
+            backend/node_modules
+            frontend/node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+
+      - name: Install dependencies
+        run: npm ci && cd backend && npm ci && cd ..
+
+      - name: Run chaos drill
+        id: drill
+        run: |
+          set +e
+          npx jest tests/chaos-dependency-outages.test.js --forceExit --json --outputFile=chaos-results.json 2>&1 | tee chaos-output.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          
+          # Extract timing
+          START_TS=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "drill_timestamp=$START_TS" >> "$GITHUB_OUTPUT"
+          
+          # Summarize pass/fail
+          PASSED=$(node -e "try { const r=require('./chaos-results.json'); console.log(r.numPassedTests||0); } catch(e){ console.log(0); }" 2>/dev/null)
+          FAILED=$(node -e "try { const r=require('./chaos-results.json'); console.log(r.numFailedTests||0); } catch(e){ console.log(0); }" 2>/dev/null)
+          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+          echo "failed=$FAILED" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
+        continue-on-error: true
+
+      - name: Upload drill results
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        if: always()
+        with:
+          name: chaos-drill-results-${{ github.run_id }}
+          path: |
+            chaos-results.json
+            chaos-output.log
+          retention-days: 90
+
+      - name: Generate drill summary
+        if: always()
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" << 'SUMMARY'
+          ## Chaos Drill Results
+          SUMMARY
+          echo "- **Timestamp:** ${{ steps.drill.outputs.drill_timestamp }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Scenario:** ${{ github.event.inputs.scenario || 'all' }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Passed:** ${{ steps.drill.outputs.passed }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Failed:** ${{ steps.drill.outputs.failed }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Exit code:** ${{ steps.drill.outputs.exit_code }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifacts retained for 90 days. Review the incident-response checklist after any failure." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open follow-up issue on drill failure
+        if: steps.drill.outputs.exit_code != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create \
+            --title "Chaos drill failure — $(date -u +%Y-%m-%d)" \
+            --body "## Chaos Drill Failure Report
+          
+          **Date:** $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          **Workflow run:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          **Scenario:** ${{ github.event.inputs.scenario || 'all' }}
+          **Failed tests:** ${{ steps.drill.outputs.failed }}
+          
+          ### Action required
+          
+          1. Review the [workflow run artifacts](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for the full test output.
+          2. Identify which dependency degradation scenario failed and why.
+          3. Update the [incident response checklist](docs/incident-response-checklist.md) if the failure reveals a gap.
+          4. Review [SLO definitions](docs/slo-definitions.md) for related impact thresholds.
+          5. Close this issue once the root cause is addressed.
+          
+          /cc @on-call" \
+            --label "chaos-drill,incident-response"
