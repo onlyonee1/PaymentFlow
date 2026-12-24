@@ -17,16 +17,11 @@ import {
   transformClassComparison,
   formatChartCsv,
 } from "../utils/chartTransforms";
-import {
-  formatAssetAmount,
-  formatAmountWithFiatEquivalent,
-  formatFiatAmount,
-} from "../utils/formatCurrency";
-
+import ChartAccessibleSummary from "../components/ChartAccessibleSummary";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
-function AnalyticsPage() {
+export default function AnalyticsPage() {
   const { t } = useTranslation();
   const [summary, setSummary] = useState(null);
   const [volumeTrendRaw, setVolumeTrendRaw] = useState([]);
@@ -384,26 +379,16 @@ function AnalyticsPage() {
           <div className="kpi-card">
             <div className="kpi-label">{t("analytics.totalProcessed", "Total Revenue Collected")}</div>
             <div className="kpi-value" style={{ color: "var(--color-primary, #4f46e5)" }}>
-              {formatAmountWithFiatEquivalent({
-                amount: summary?.totalProcessed || 0,
-                assetCode: "XLM",
-                fiatAmount: (summary?.totalProcessed || 0) * fiatRate,
-                fiatCurrency,
-              }).native}
+              {(summary?.totalProcessed || 0).toLocaleString()} <span style={{ fontSize: "1rem" }}>XLM</span>
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
-              {formatAmountWithFiatEquivalent({
-                amount: summary?.totalProcessed || 0,
-                assetCode: "XLM",
-                fiatAmount: (summary?.totalProcessed || 0) * fiatRate,
-                fiatCurrency,
-              }).converted}
+              ≈ ${((summary?.totalProcessed || 0) * fiatRate).toFixed(2)} USD
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">{t("analytics.totalOutstanding", "Total Outstanding Balance")}</div>
             <div className="kpi-value" style={{ color: "var(--danger, #ef4444)" }}>
-              {formatAssetAmount(summary?.totalOutstanding || 0, "XLM")}
+              {(summary?.totalOutstanding || 0).toLocaleString()} <span style={{ fontSize: "1rem" }}>XLM</span>
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
               Uncollected across all grades
@@ -424,7 +409,7 @@ function AnalyticsPage() {
               {summary?.transactionCount || 0}
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
-              Avg: {formatAssetAmount(summary?.averagePayment || 0, "XLM")} / payment
+              Avg: {(summary?.averagePayment || 0).toFixed(1)} XLM / payment
             </div>
           </div>
         </div>
@@ -452,7 +437,7 @@ function AnalyticsPage() {
               </div>
             </div>
 
-            <div className="legend" style={{ marginBottom: "0.5rem" }}>
+            <div className="legend" aria-live="polite" style={{ marginBottom: "0.5rem" }}>
               <div className="legend-item">
                 <span className="legend-dot" style={{ background: "#4f46e5" }} />
                 <span>Volume (XLM)</span>
@@ -463,6 +448,12 @@ function AnalyticsPage() {
               </div>
             </div>
 
+            <ChartAccessibleSummary
+              title="Payment Volume Over Time"
+              summary={volumeData.isEmpty ? "No payment volume data in selected range." : `${volumeData.items.length} data points shown. Highest volume: ${volumeData.maxAmount.toFixed(0)} XLM.`}
+              columns={volumeData.isEmpty ? [] : ["Date", "XLM Volume", "Fiat Equivalent"]}
+              rows={volumeData.isEmpty ? [] : volumeData.items.map(pt => [pt.date, `${pt.xlm} XLM`, `$${pt.fiat}`])}
+            >
             {volumeData.isEmpty ? (
               <div className="empty-chart-state">
                 <IconTrendingUp size={28} />
@@ -530,7 +521,7 @@ function AnalyticsPage() {
                         strokeWidth="1.5"
                         tabIndex={0}
                         role="button"
-                        aria-label={`Date: ${pt.date}, ${formatAssetAmount(pt.xlm, "XLM")}, ${formatFiatAmount(pt.fiat, fiatCurrency)}`}
+                        aria-label={`Date: ${pt.date}, XLM: ${pt.xlm}, Fiat: $${pt.fiat}`}
                         onMouseEnter={() => setActivePoint(pt)}
                         onFocus={() => setActivePoint(pt)}
                         style={{ cursor: "pointer", outline: "none" }}
@@ -567,12 +558,13 @@ function AnalyticsPage() {
                     }}
                   >
                     <div><strong>{activePoint.date}</strong></div>
-                    <div>{formatAssetAmount(activePoint.xlm, "XLM")} ({activePoint.count} txs)</div>
-                    <div>USD Eqv: {formatFiatAmount(activePoint.fiat, fiatCurrency)}</div>
+                    <div>XLM: {activePoint.xlm} ({activePoint.count} txs)</div>
+                    <div>USD Eqv: ${activePoint.fiat}</div>
                   </div>
                 )}
               </div>
             )}
+            </ChartAccessibleSummary>
           </div>
 
           {/* 2. Donut/Pie Chart: Revenue Split by Fee Category */}
@@ -584,6 +576,12 @@ function AnalyticsPage() {
               </h2>
             </div>
 
+            <ChartAccessibleSummary
+              title="Revenue by Fee Category"
+              summary={categoryData.isEmpty ? "No fee category data available." : `Total: ${categoryData.totalAmount.toLocaleString()} XLM across ${categoryData.items.length} categories.`}
+              columns={categoryData.isEmpty ? [] : ["Category", "Amount (XLM)", "Share (%)"]}
+              rows={categoryData.isEmpty ? [] : categoryData.items.map(s => [s.category, `${s.amount.toLocaleString()} XLM`, `${s.percent}%`])}
+            >
             {categoryData.isEmpty ? (
               <div className="empty-chart-state">
                 <IconPieChart size={28} />
@@ -608,21 +606,21 @@ function AnalyticsPage() {
                       strokeWidth="2"
                       tabIndex={0}
                       role="button"
-                      aria-label={`${slice.category}: ${formatAssetAmount(slice.amount, "XLM")} (${slice.percent}%)`}
+                      aria-label={`${slice.category}: ${slice.amount} XLM (${slice.percent}%)`}
                       style={{ cursor: "pointer", transition: "opacity 0.15s ease" }}
                     >
-                      <title>{`${slice.category}: ${formatAssetAmount(slice.amount, "XLM")} (${slice.percent}%)`}</title>
+                      <title>{`${slice.category}: ${slice.amount} XLM (${slice.percent}%)`}</title>
                     </path>
                   ))}
                   <text x="130" y="125" textAnchor="middle" fontSize="11" fill="var(--text-muted, #6b7280)">
                     Total
                   </text>
                   <text x="130" y="145" textAnchor="middle" fontSize="15" fontWeight="bold" fill="var(--text, #111827)">
-                    {formatAssetAmount(categoryData.totalAmount, "XLM")}
+                    {categoryData.totalAmount.toLocaleString()}
                   </text>
                 </svg>
 
-                <div className="legend" style={{ marginTop: "0.75rem", flexDirection: "column", gap: "0.4rem" }}>
+                <div className="legend" aria-live="polite" style={{ marginTop: "0.75rem", flexDirection: "column", gap: "0.4rem" }}>
                   {categoryData.items.map((cat, idx) => (
                     <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8125rem" }}>
                       <div className="legend-item">
@@ -630,13 +628,14 @@ function AnalyticsPage() {
                         <span>{cat.category}</span>
                       </div>
                       <span style={{ fontWeight: 600 }}>
-                        {formatAssetAmount(cat.amount, "XLM")} ({cat.percent}%)
+                        {cat.amount.toLocaleString()} XLM ({cat.percent}%)
                       </span>
                     </div>
                   ))}
                 </div>
               </div>
             )}
+            </ChartAccessibleSummary>
           </div>
         </div>
 
@@ -647,7 +646,7 @@ function AnalyticsPage() {
               <IconBarChart2 size={18} />
               Collected vs Outstanding by Grade / Class
             </h2>
-            <div className="legend">
+            <div className="legend" aria-live="polite">
               <div className="legend-item">
                 <span className="legend-dot" style={{ background: "#10b981" }} />
                 <span>Collected (Paid)</span>
@@ -659,6 +658,12 @@ function AnalyticsPage() {
             </div>
           </div>
 
+          <ChartAccessibleSummary
+            title="Collected vs Outstanding by Grade"
+            summary={classData.isEmpty ? "No class breakdown data available." : `${classData.items.length} classes shown. Highest value: ${classData.maxVal.toFixed(0)} XLM.`}
+            columns={classData.isEmpty ? [] : ["Class", "Collected (XLM)", "Outstanding (XLM)"]}
+            rows={classData.isEmpty ? [] : classData.items.map(c => [c.className, `${c.collected}`, `${c.outstanding}`])}
+          >
           {classData.isEmpty ? (
             <div className="empty-chart-state">
               <IconBarChart2 size={28} />
@@ -695,9 +700,9 @@ function AnalyticsPage() {
                         rx="3"
                         tabIndex={0}
                         role="button"
-                        aria-label={`${c.className} Collected: ${formatAssetAmount(c.collected, "XLM")}`}
+                        aria-label={`${c.className} Collected: ${c.collected}`}
                       >
-                        <title>{`${c.className} Collected: ${formatAssetAmount(c.collected, "XLM")}`}</title>
+                        <title>{`${c.className} Collected: ${c.collected}`}</title>
                       </rect>
 
                       {/* Outstanding Bar */}
@@ -710,9 +715,9 @@ function AnalyticsPage() {
                         rx="3"
                         tabIndex={0}
                         role="button"
-                        aria-label={`${c.className} Outstanding: ${formatAssetAmount(c.outstanding, "XLM")}`}
+                        aria-label={`${c.className} Outstanding: ${c.outstanding}`}
                       >
-                        <title>{`${c.className} Outstanding: ${formatAssetAmount(c.outstanding, "XLM")}`}</title>
+                        <title>{`${c.className} Outstanding: ${c.outstanding}`}</title>
                       </rect>
 
                       {/* Class Label */}
@@ -732,10 +737,266 @@ function AnalyticsPage() {
               </svg>
             </div>
           )}
+          </ChartAccessibleSummary>
         </div>
       </div>
     </RequireAdmin>
   );
 }
 
-export default RequireAdmin(AnalyticsPage);
+export default RequireAdmin(Analytics);
+
+const API_BASE = process.env.REACT_APP_API_BASE || '/api';
+
+function Analytics() {
+  const { t } = useTranslation();
+  const [summary, setSummary] = useState(null);
+  const [volumeTrend, setVolumeTrend] = useState([]);
+  const [classCompletion, setClassCompletion] = useState([]);
+  const [unpaidCohorts, setUnpaidCohorts] = useState([]);
+  const [period, setPeriod] = useState('daily');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  // Issue #254 — abort in-flight analytics fetch calls when the component
+  // unmounts to prevent stale responses from landing after navigation.
+  const { signal } = useAbortController();
+
+  const loadAnalyticsData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+
+      const [summaryRes, trendRes, classRes, cohortRes] = await Promise.allSettled([
+        fetch(`${API_BASE}/analytics/summary`, { signal }).then(r => r.json()),
+        fetch(`${API_BASE}/analytics/volume-trend?period=${period}`, { signal }).then(r => r.json()),
+        fetch(`${API_BASE}/analytics/class-completion`, { signal }).then(r => r.json()),
+        fetch(`${API_BASE}/analytics/unpaid-cohorts`, { signal }).then(r => r.json()),
+      ]);
+
+      if (summaryRes.status === 'fulfilled') setSummary(summaryRes.value.summary);
+      if (trendRes.status === 'fulfilled') setVolumeTrend(trendRes.value.data || []);
+      if (classRes.status === 'fulfilled') setClassCompletion(classRes.value.data || []);
+      if (cohortRes.status === 'fulfilled') setUnpaidCohorts(cohortRes.value.data || []);
+    } catch (err) {
+      // Silently ignore requests cancelled on unmount or navigation.
+      if (err?.name === 'AbortError') return;
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [period, signal]);
+
+  useEffect(() => {
+    loadAnalyticsData();
+  }, [loadAnalyticsData]);
+
+  if (loading) {
+    return (
+      <>
+        <PageHero eyebrow={t("analytics.eyebrow")} title={t("analytics.title")} subtitle={t("analytics.subtitle")} />
+        <div className="page-wrap" role="status" aria-live="polite" aria-busy="true" aria-label="Loading...">
+          <div className="stat-grid" aria-hidden="true">{[0, 1, 2, 3].map((index) => <SkeletonStatCard key={index} />)}</div>
+          <SkeletonDetailCard rows={4} />
+          <SkeletonDetailCard rows={3} />
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <PageHero
+        eyebrow={t("analytics.eyebrow")}
+        title={t("analytics.title")}
+        subtitle={t("analytics.subtitle")}
+      />
+
+      <div className="page-wrap">
+        {error && (
+          <div role="alert" className="alert alert-danger" style={{ marginBottom: "1rem" }}>
+            <IconAlertTriangle size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {/* ── Summary Stats ─────────────────────────────────────────────── */}
+        {summary && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "1rem", marginBottom: "2rem" }}>
+            <div className="card">
+              <div className="card-body" style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+                  {t("analytics.totalStudents")}
+                </div>
+                <div style={{ fontSize: "2rem", fontWeight: "bold" }}>{summary.totalStudents}</div>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-body" style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+                  {t("analytics.paidStudents")}
+                </div>
+                <div style={{ fontSize: "2rem", fontWeight: "bold", color: "var(--success)" }}>
+                  {summary.paidStudents}
+                </div>
+                <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                  ({summary.completionRate?.toFixed(1)}%)
+                </div>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-body" style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+                  {t("analytics.totalOutstanding")}
+                </div>
+                <div style={{ fontSize: "2rem", fontWeight: "bold", color: "var(--danger)" }}>
+                  {summary.totalOutstanding?.toFixed(2)} XLM
+                </div>
+              </div>
+            </div>
+            <div className="card">
+              <div className="card-body" style={{ textAlign: "center" }}>
+                <div style={{ fontSize: "0.875rem", color: "var(--text-muted)", marginBottom: "0.5rem" }}>
+                  {t("analytics.avgPayment")}
+                </div>
+                <div style={{ fontSize: "2rem", fontWeight: "bold" }}>
+                  {summary.averagePayment?.toFixed(2)} XLM
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Volume Trend ──────────────────────────────────────────────── */}
+        <div className="card" style={{ marginBottom: "2rem" }}>
+          <div className="card-header">
+            <div className="card-title">{t("analytics.volumeTrend")}</div>
+            <div style={{ display: "flex", gap: "0.5rem" }}>
+              {['daily', 'weekly', 'monthly'].map((p) => (
+                <button
+                  key={p}
+                  onClick={() => setPeriod(p)}
+                  className={period === p ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost"}
+                  style={{ fontSize: "0.75rem" }}
+                >
+                  {t(`analytics.period.${p}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="card-body">
+            {volumeTrend.length > 0 ? (
+              <div style={{ overflowX: "auto" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("analytics.date")}</th>
+                      <th scope="col">{t("analytics.totalAmount")}</th>
+                      <th scope="col">{t("analytics.transactionCount")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {volumeTrend.map((row) => (
+                      <tr key={row.date}>
+                        <td>{row.date}</td>
+                        <td>{row.totalAmount?.toFixed(2)} XLM</td>
+                        <td>{row.paymentCount}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState variant="payments" title={t("analytics.noData")} />
+            )}
+          </div>
+        </div>
+
+        {/* ── Class Payment Completion ──────────────────────────────────── */}
+        <div className="card" style={{ marginBottom: "2rem" }}>
+          <div className="card-header">
+            <div className="card-title">{t("analytics.classCompletion")}</div>
+          </div>
+          <div className="card-body">
+            {classCompletion.length > 0 ? (
+              <div style={{ overflowX: "auto" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("analytics.class")}</th>
+                      <th scope="col">{t("analytics.total")}</th>
+                      <th scope="col">{t("analytics.paid")}</th>
+                      <th scope="col">{t("analytics.unpaid")}</th>
+                      <th scope="col">{t("analytics.completionRate")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {classCompletion.map((row) => (
+                      <tr key={row.class}>
+                        <td>{row.class}</td>
+                        <td>{row.total}</td>
+                        <td style={{ color: "var(--success)" }}>{row.paid}</td>
+                        <td style={{ color: "var(--danger)" }}>{row.unpaid}</td>
+                        <td>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                            <div style={{ flex: 1, height: "8px", background: "var(--border)", borderRadius: "4px", overflow: "hidden" }}>
+                              <div style={{
+                                height: "100%",
+                                width: `${row.completionRate || 0}%`,
+                                background: row.completionRate > 75 ? "var(--success)" : row.completionRate > 50 ? "var(--warning)" : "var(--danger)",
+                              }} />
+                            </div>
+                            <span style={{ fontSize: "0.875rem", minWidth: "3rem" }}>
+                              {row.completionRate?.toFixed(0)}%
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState variant="payments" title={t("analytics.noData")} />
+            )}
+          </div>
+        </div>
+
+        {/* ── Top Unpaid Cohorts ────────────────────────────────────────── */}
+        <div className="card">
+          <div className="card-header">
+            <div className="card-title">{t("analytics.topUnpaidCohorts")}</div>
+          </div>
+          <div className="card-body">
+            {unpaidCohorts.length > 0 ? (
+              <div style={{ overflowX: "auto" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">{t("analytics.class")}</th>
+                      <th scope="col">{t("analytics.unpaidCount")}</th>
+                      <th scope="col">{t("analytics.totalOutstandingAmount")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unpaidCohorts.map((row) => (
+                      <tr key={row.class}>
+                        <td>{row.class}</td>
+                        <td>{row.unpaidCount}</td>
+                        <td>{row.totalOutstanding?.toFixed(2)} XLM</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <EmptyState variant="payments" title={t("analytics.noUnpaid")} />
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export default RequireAdmin(Analytics);
