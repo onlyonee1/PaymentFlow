@@ -1,0 +1,34 @@
+name: i18n nightly full-catalog check
+
+# Issue #865: the per-PR i18n gate is incremental (only keys referenced by
+# changed files are validated). Dynamic key construction — t(someVariable),
+# t(`prefix.${value}`) — cannot always be resolved from a single changed file,
+# so this nightly job runs the full-catalog pass that validates every source
+# file and every dynamic construction site against the English catalog.
+# Locale catalogs that must mirror English key-for-key (fr, es) and partial
+# locales that must stay strict subsets (pt, tpi, ha) are re-validated too.
+
+on:
+  schedule:
+    # 03:15 UTC nightly — after the day's PR merges settle.
+    - cron: "15 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  i18n-full-catalog:
+    name: i18n full catalog and dynamic key check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+      - name: Enforce full-catalog i18n key coverage
+        run: node scripts/check-i18n-keys.js --full
+      - name: Upload key coverage report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: i18n-key-coverage-report
+          path: docs/i18n-key-coverage.md
+          retention-days: 30

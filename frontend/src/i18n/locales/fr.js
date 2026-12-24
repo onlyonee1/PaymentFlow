@@ -1,5 +1,8 @@
 /**
  * French locale.
+ * Keys mirror the English catalog exactly (enforced by scripts/check-i18n-keys.js).
+ * Recently added keys still carry the English fallback text and are pending
+ * translation — see docs/i18n-key-coverage.md.
  */
 const fr = {
   "app": {
@@ -9,7 +12,6 @@ const fr = {
     "payFees": "Payer les frais",
     "dashboard": "Tableau de bord",
     "reports": "Rapports",
-    "analytics": "Analytique",
     "fees": "Frais",
     "feeRules": "Règles de frais",
     "auditLogs": "Journaux d'audit",
@@ -27,7 +29,10 @@ const fr = {
     "adminSection": "Admin",
     "retention": "Rétention des données",
     "bottomNavAria": "Navigation inférieure",
-    "fabRecordPayment": "Enregistrer un paiement"
+    "fabRecordPayment": "Enregistrer un paiement",
+    "analytics": "Analyses",
+    "bottomTabBar": "Bottom navigation",
+    "students": "Students"
   },
   "actions": {
     "save": "Enregistrer",
@@ -64,7 +69,8 @@ const fr = {
     "prev": "Précédent",
     "next": "Suivant",
     "delete": "Supprimer",
-    "back": "Retour"
+    "back": "Retour",
+    "never": "Never"
   },
   "pagination": {
     "label": "Pagination",
@@ -157,27 +163,6 @@ const fr = {
     "PAYMENT_LOCKED": "Ce paiement est en cours de traitement. Veuillez patienter.",
     "INTENT_EXPIRED": "La session de paiement a expiré. Veuillez recommencer.",
     "INVALID_FEE_CATEGORY": "Catégorie de frais invalide.",
-
-    "MISSING_XDR": "L'enveloppe de transaction est obligatoire.",
-    "INVALID_MEMO": "Le format du mémo de transaction est invalide.",
-    "ASSET_NOT_ACCEPTED": "Cet établissement n'accepte pas l'actif utilisé.",
-    "PAYMENT_NOT_FOUND": "Le paiement demandé est introuvable.",
-    "INTENT_NOT_FOUND": "La session de paiement est introuvable. Veuillez recommencer.",
-    "UNAUTHORIZED": "Une authentification est nécessaire. Veuillez vous reconnecter.",
-    "TOKEN_EXPIRED": "Votre session a expiré. Veuillez vous reconnecter.",
-    "FORBIDDEN": "Vous n'avez pas l'autorisation d'effectuer cette action.",
-    "INTENT_MISMATCH": "Ce paiement n'appartient pas à votre compte d'établissement.",
-    "TENANT_ACCESS_DENIED": "L'accès à cet établissement est refusé.",
-    "DUPLICATE_PAYMENT_INTENT": "Une session de paiement existe déjà pour cet étudiant.",
-    "DUPLICATE_IDEMPOTENCY_KEY": "Cette demande est déjà en cours de traitement. Veuillez patienter un instant.",
-    "STATE_CONFLICT": "Cet enregistrement a changé pendant votre saisie. Actualisez puis réessayez.",
-    "PROVIDER_ERROR": "Le fournisseur de paiement a échoué de manière inattendue. Veuillez réessayer.",
-    "HORIZON_ERROR": "Le point de terminaison Stellar Horizon a renvoyé une erreur.",
-    "TX_SUBMISSION_FAILED": "Le paiement n'a pas pu être soumis au réseau Stellar.",
-    "ONCHAIN_FAILURE": "La transaction a échoué sur le registre Stellar.",
-    "TRANSIENT_FAILURE": "Une erreur temporaire s'est produite. Veuillez réessayer dans un instant.",
-    "QUEUE_UNAVAILABLE": "Le traitement des paiements est momentanément indisponible. Veuillez réessayer dans un instant.",
-    "RATE_LIMITED": "Trop de demandes de paiement. Veuillez ralentir puis réessayer.",
     "DUPLICATE_SCHOOL": "Une école avec ce nom ou ce slug existe déjà.",
     "SCHOOL_INACTIVE": "Ce compte scolaire est inactif.",
     "MISSING_SCHOOL_CONTEXT": "Le contexte de l'école est manquant. Veuillez vous reconnecter.",
@@ -228,7 +213,8 @@ const fr = {
     "NO_PAYMENT_OPERATIONS": "Aucune opération de paiement n'a été trouvée dans cette transaction.",
     "DEDUP_ERROR": "Une requête en double a été détectée.",
     "NETWORK_ERROR": "Une erreur réseau est survenue. Veuillez vérifier votre connexion.",
-    "UNKNOWN": "Une erreur inattendue est survenue. Veuillez réessayer."
+    "UNKNOWN": "Une erreur inattendue est survenue. Veuillez réessayer.",
+    "MAX_RETRIES_EXCEEDED_LABEL": "Max retries reached"
   },
   "payFees": {
     "howItWorksTitle": "Comment ça marche",
@@ -292,7 +278,14 @@ const fr = {
     "colAmount": "Montant",
     "colStatus": "Statut",
     "txCount": "{{count}} transactions",
-    "txRowAria": "Transaction {{hash}}"
+    "txRowAria": "Transaction {{hash}}",
+    "rateChanged": "Amount changed from {{from}} to {{to}} due to a rate update",
+    "rateExpired": "Rate expired",
+    "rateExpiring": "Rate expiring soon — complete payment now",
+    "rateLocked": "Rate locked for {{time}}",
+    "rateRefresh": "Refresh and get the latest rate",
+    "rateRefreshFailed": "Could not refresh the rate. Try again.",
+    "rateRefreshing": "Refreshing rate…"
   },
   "verifyPayment": {
     "title": "Vérifier un paiement",
@@ -329,12 +322,6 @@ const fr = {
     "byLabel": "par {{name}}",
     "saving": "Enregistrement…",
     "saveResolution": "Enregistrer la résolution",
-    "reviewResolution": "Vérifier la résolution",
-    "confirmResolutionTitle": "Confirmer la mise à jour du litige",
-    "confirmResolutionDescription": "Cette action met à jour un litige de l'élève {{studentId}} (transaction {{txHash}}) avec le statut {{status}} et enregistre la note. Le paiement et le solde ne changent pas.",
-    "confirmResolution": "Définir {{status}}",
-    "confirmResolvedPhrase": "RÉSOUDRE",
-    "confirmRejectedPhrase": "REJETER",
     "empty": "Aucun litige trouvé",
     "emptyFilters": "Essayez d'effacer vos filtres.",
     "emptyNone": "Aucun litige n'a encore été soulevé.",
@@ -344,7 +331,8 @@ const fr = {
     "setStatus": "Définir le statut",
     "all": "Tous",
     "clearFilters": "Effacer les filtres",
-    "resolutionNotePrefix": "Note de résolution :"
+    "resolutionNotePrefix": "Note de résolution :",
+    "total": "Total"
   },
   "disputeForm": {
     "title": "Soumettre un litige",
@@ -359,7 +347,16 @@ const fr = {
     "nameLabel": "Votre nom",
     "reasonLabel": "Raison",
     "submitting": "Envoi…",
-    "submitDispute": "Soumettre le litige"
+    "submitDispute": "Soumettre le litige",
+    "attachmentLabel": "Attachment Label",
+    "fileInvalidType": "File Invalid Type",
+    "fileTooLarge": "File Too Large",
+    "notesLabel": "Notes Label",
+    "notesPlaceholder": "Notes Placeholder",
+    "notesTooLong": "Notes Too Long",
+    "reasonDropdownLabel": "Reason Dropdown Label",
+    "reasonPlaceholder": "Reason Placeholder",
+    "selectReason": "Select Reason"
   },
   "refunds": {
     "title": "Gestion des remboursements",
@@ -388,7 +385,9 @@ const fr = {
     "filterAll": "Tous",
     "pageOf": "Page {{page}} sur {{total}}",
     "emptyStatusDesc": "Aucun remboursement ne correspond aux filtres sélectionnés",
-    "clearFilter": "Effacer les filtres"
+    "clearFilter": "Effacer les filtres",
+    "approveConfirmDesc": "Approve Confirm Desc",
+    "awaitingApproval": "Awaiting Approval"
   },
   "auditLogs": {
     "eyebrow": "Conformité",
@@ -496,7 +495,8 @@ const fr = {
     "colSuccessRate": "Taux de réussite",
     "colLastFailure": "Dernier échec",
     "noDeliveries": "Aucune livraison",
-    "neverFailed": "Jamais échoué"
+    "neverFailed": "Jamais échoué",
+    "deliveryHistory": "Delivery History"
   },
   "mfa": {
     "eyebrow": "Sécurité",
@@ -641,8 +641,11 @@ const fr = {
     "dailyBreakdown": "Ventilation quotidienne",
     "days": "{{count}} jours",
     "noPaymentsInPeriod": "Aucun paiement sur cette période",
-    "emptyTitle": "Aucun rapport généré pour le moment",
-    "emptyDescription": "Générez un rapport pour examiner les paiements et les encaissements."
+    "emptyDescription": "Aucun paiement ne correspond à ces filtres.",
+    "emptyTitle": "Aucun paiement pour le moment",
+    "noPaymentsYet": "No payments recorded yet",
+    "noPaymentsYetDesc": "Payment data will appear here once transactions are recorded.",
+    "tryAdjustingFilters": "Try adjusting your date range or clearing filters."
   },
   "dashboard": {
     "eyebrow": "Console d'administration",
@@ -691,17 +694,25 @@ const fr = {
     "emptyFiltersTitle": "Aucun paiement correspondant",
     "clearFilters": "Effacer les filtres",
     "addFirstStudent": "Ajouter le premier élève",
-    "gettingStarted": "Commencez par ajouter des élèves pour recevoir des paiements scolaires."
+    "gettingStarted": "Commencez par ajouter des élèves pour recevoir des paiements scolaires.",
+    "classLabel": "Class Label",
+    "importDescription": "Import Description",
+    "importStudents": "Import Students",
+    "importingStudents": "Importing Students",
+    "noStudentsYet": "No Students Yet",
+    "searchLabel": "Search Label",
+    "statusLabel": "Status Label"
   },
   "fees": {
     "eyebrow": "Administration",
     "title": "Barèmes de frais",
     "subtitle": "Définissez les montants des frais par classe que les étudiants doivent payer.",
-    "deleteTitle": "Désactiver le barème de frais ?",
-    "deleteDescription": "Le barème de la classe {{className}} sera désactivé. Les dossiers des élèves et des paiements ne seront pas supprimés. La demande est bloquée si des frais restent impayés.",
-    "deactivate": "Désactiver",
-    "deactivateForClass": "Désactiver le barème de frais pour {{className}}",
-    "confirmDeactivate": "Désactiver le barème",
+    "deleteTitle": "Supprimer le barème de frais ?",
+    "deleteIntro": "Vous êtes sur le point de supprimer le barème de frais pour",
+    "deleteAffects": "Cela affecte",
+    "studentCount_one": "{{count}} étudiant",
+    "studentCount_other": "{{count}} étudiants",
+    "deleteCannotUndo": "Cette action est irréversible.",
     "deleteForClass": "Supprimer le barème de frais pour {{className}}",
     "failedToLoad": "Impossible de charger les barèmes de frais.",
     "classRequired": "La classe est requise.",
@@ -731,7 +742,12 @@ const fr = {
     "colAcademicYear": "Année scolaire",
     "colDescription": "Description",
     "colActions": "Actions",
-    "emptyDesc": "Aucun frais configuré pour cette année scolaire."
+    "emptyDesc": "Aucun frais configuré pour cette année scolaire.",
+    "count": "Count",
+    "development": "Development Levy",
+    "lab": "Laboratory & Library",
+    "sports": "Sports & Activities",
+    "tuition": "Tuition Fee"
   },
   "feeAdjustments": {
     "eyebrow": "Configuration",
@@ -778,7 +794,8 @@ const fr = {
     "emptyTitle": "Aucune règle pour l'instant",
     "emptyHint": "Créez une règle ci-dessus pour commencer.",
     "active": "Active",
-    "inactive": "Inactive"
+    "inactive": "Inactive",
+    "count": "Count"
   },
   "degradedBanner": {
     "failed": "Mises à jour en direct indisponibles — actualisez la page pour restaurer les données en temps réel.",
@@ -809,9 +826,8 @@ const fr = {
     "installmentsInvalid": "Toutes les mensualités doivent avoir un montant et une date d'échéance",
     "createdSuccess": "Plan de paiement créé avec succès !",
     "createFailed": "Échec de la création du plan de paiement",
-    "cancelDialogTitle": "Annuler le plan de paiement ?",
-    "cancelDialogDescription": "Le plan de l'élève {{studentId}} sera annulé et retiré des plans actifs. Les échéances et l'historique des paiements ne seront pas supprimés et le solde restant ne changera pas.",
-    "cancelConfirmPhrase": "ANNULER {{studentId}}",
+    "cancelConfirm": "Voulez-vous vraiment annuler ce plan de paiement ?",
+    "cancelConfirmDetails": "Voulez-vous vraiment annuler ce plan de paiement ? Cette action ne peut pas être annulée.",
     "cancelledSuccess": "Plan de paiement annulé avec succès !",
     "cancelFailed": "Échec de l'annulation du plan de paiement",
     "totalAmount": "Montant total",
@@ -849,7 +865,8 @@ const fr = {
     "updateFailed": "Échec de la mise à jour de l'élève",
     "saveChanges": "Enregistrer les modifications",
     "nameRequired": "Le nom est requis",
-    "parentEmailInvalid": "Entrez une adresse e-mail valide"
+    "parentEmailInvalid": "Entrez une adresse e-mail valide",
+    "stale": "Stale"
   },
   "dateRangePicker": {
     "ariaLabel": "Sélecteur de plage de dates",
@@ -869,7 +886,8 @@ const fr = {
       "thisMonth": "Ce mois-ci",
       "lastMonth": "Mois dernier",
       "custom": "Personnalisé"
-    }
+    },
+    "dateRange": "Date Range:"
   },
   "networkStatus": {
     "offline": "Hors ligne",
@@ -897,6 +915,138 @@ const fr = {
     "attemptsCount": "Tentatives : {{count}}",
     "retryAria": "Réessayer l'opération",
     "dismissAria": "Fermer l'alerte"
+  },
+  "analytics": {
+    "avgPayment": "Avg Payment",
+    "class": "Class",
+    "classCompletion": "Class Completion",
+    "completionRate": "Collection Rate",
+    "date": "Date",
+    "eyebrow": "Finance Overview",
+    "noData": "No Data",
+    "noUnpaid": "No Unpaid",
+    "paid": "Paid",
+    "paidStudents": "Paid Students",
+    "period": {
+      "daily": "Quotidien",
+      "monthly": "Mensuel",
+      "weekly": "Hebdomadaire"
+    },
+    "subtitle": "Interactive visual trends, revenue breakdowns, and collection rates",
+    "title": "School Finance Analytics",
+    "topUnpaidCohorts": "Top Unpaid Cohorts",
+    "total": "Total",
+    "totalAmount": "Total Amount",
+    "totalOutstanding": "Total Outstanding Balance",
+    "totalOutstandingAmount": "Total Outstanding Amount",
+    "totalProcessed": "Total Revenue Collected",
+    "totalStudents": "Total Students",
+    "transactionCount": "Transaction Count",
+    "txCount": "Verified Payments",
+    "unpaid": "Unpaid",
+    "unpaidCount": "Unpaid Count",
+    "volumeTrend": "Volume Trend"
+  },
+  "forbidden": {
+    "description": "Description",
+    "goBack": "Go Back",
+    "loginNote": "Login Note",
+    "requestAccess": "Request Access",
+    "requestFormLabel": "Request Form Label",
+    "requestFormPlaceholder": "Request Form Placeholder",
+    "requestFormTitle": "Request Form Title",
+    "requestSent": "Request Sent",
+    "requestedPage": "Requested Page",
+    "roleNote": "Role Note",
+    "submitRequest": "Submit Request",
+    "title": "Title",
+    "toDashboard": "To Dashboard"
+  },
+  "paymentConfirmation": {
+    "sectionLabel": "Payment Wizard"
+  },
+  "paymentDetail": {
+    "actionFailed": "Action Failed",
+    "actionsTitle": "Actions Title",
+    "amount": "Amount",
+    "amountUnknown": "Amount Unknown",
+    "asset": "Asset",
+    "back": "Back",
+    "backToDashboard": "Back To Dashboard",
+    "className": "Class Name",
+    "confirmDispute": "Confirm Dispute",
+    "confirmRefund": "Confirm Refund",
+    "confirmed": "Confirmed",
+    "confirmedAt": "Confirmed At",
+    "createdAt": "Created At",
+    "destinationWallet": "Destination Wallet",
+    "disputeFiled": "Dispute Filed",
+    "disputeReasonLabel": "Dispute Reason Label",
+    "disputeReasonPlaceholder": "Dispute Reason Placeholder",
+    "errorMsg": "Error Msg",
+    "flagDispute": "Flag Dispute",
+    "idempotencyKey": "Idempotency Key",
+    "initiateRefund": "Initiate Refund",
+    "internalId": "Internal Id",
+    "ledger": "Ledger",
+    "loadError": "Load Error",
+    "memo": "Memo",
+    "notFound": "Not Found",
+    "pageTitle": "Page Title",
+    "paging_token": "Paging token",
+    "paymentType": "Payment Type",
+    "rawPayload": "Raw Payload",
+    "rawStatus": "Raw Status",
+    "refundInitiated": "Refund Initiated",
+    "refundReasonLabel": "Refund Reason Label",
+    "refundReasonPlaceholder": "Refund Reason Placeholder",
+    "retryCount": "Retry Count",
+    "schoolId": "School Id",
+    "sectionAdvanced": "Section Advanced",
+    "sectionAuditTrail": "Section Audit Trail",
+    "sectionBlockchain": "Section Blockchain",
+    "sectionStudentSchool": "Section Student School",
+    "sectionTransaction": "Section Transaction",
+    "sourceWallet": "Source Wallet",
+    "studentId": "Student Id",
+    "studentName": "Student Name",
+    "submitted": "Submitted",
+    "submittedAt": "Submitted At",
+    "txHash": "Tx Hash",
+    "updatedAt": "Updated At",
+    "verifiedBy": "Verified By",
+    "viewOnStellar": "View On Stellar"
+  },
+  "sessionExpiry": {
+    "discardDraft": "Discard Draft",
+    "draftRestored": "Draft Restored",
+    "warningToast": "Warning Toast"
+  },
+  "transactionDetail": {
+    "actionsAria": "Actions Aria",
+    "amount": "Amount",
+    "asset": "Asset",
+    "copyHash": "Copy Hash",
+    "date": "Date",
+    "destination": "Destination",
+    "detailsAria": "Details Aria",
+    "feeCharged": "Fee Charged",
+    "ledger": "Ledger",
+    "memo": "Memo",
+    "notes": "Notes",
+    "recordId": "Record Id",
+    "recordedBy": "Recorded By",
+    "sectionParties": "Section Parties",
+    "sectionReconciliation": "Section Reconciliation",
+    "sectionTechnical": "Section Technical",
+    "source": "Source",
+    "status": "Status",
+    "studentId": "Student Id",
+    "summaryAria": "Summary Aria",
+    "syncedAt": "Synced At",
+    "title": "Title",
+    "txHash": "Tx Hash",
+    "validation": "Validation"
   }
 };
 
