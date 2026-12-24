@@ -225,9 +225,35 @@ only — no key material is ever logged).
 
 ---
 
+## Contract Authorization Stages
+
+The staged rotation traverses three authorization states. Each state is verified by integration tests in `tests/stellarSignerRotation.integration.test.js`.
+
+| Stage | Description | OLD key | NEW key |
+|-------|-------------|---------|---------|
+| 0 — Pre-rotation | Only the old key is in service | ✅ Accepted | ❌ `AUTH_WRONG_SIGNING_KEY` |
+| 1 — Mid-rotation window | Phase 2 (apply) has run; both keys decrypt valid blobs | ✅ Accepted | ✅ Accepted |
+| 2 — Post-rotation | Phase 3 (verify) passed; commit complete | ❌ `AUTH_WRONG_SIGNING_KEY` | ✅ Accepted |
+
+**Mid-rotation window risk:** during Stage 1 a compromised deployment of the new key could still decrypt records using the old key. Close this window as quickly as possible by completing Phase 3 and committing promptly.
+
+**Test outcomes per stage:**
+
+- Stage 0: `contractAuthCheck(0, OLD_KEY, blob)` → `null` (accepted)
+- Stage 0: `contractAuthCheck(0, NEW_KEY, blob)` → `AUTH_WRONG_SIGNING_KEY`
+- Stage 1: both old and new key blobs return `null`
+- Stage 2: `contractAuthCheck(2, NEW_KEY, newBlob)` → `null`
+- Stage 2: `contractAuthCheck(2, OLD_KEY, newBlob)` → `AUTH_WRONG_SIGNING_KEY`
+
+Run `jest tests/stellarSignerRotation.integration.test.js` to validate contract auth behavior before and after a production rotation.
+
+---
+
 ## Related
 
 - `scripts/rotate-signer-master-key.js` — original, non-staged rotation script
 - `backend/src/utils/signerKeyManager.js` — encryption/decryption implementation
 - `docs/security.md` — full threat model
 - `docs/runbooks/wallet-rotation.md` — school wallet key rotation
+- `tests/stellarSignerRotation.integration.test.js` — contract authorization tests
+- `tests/rotateSignerStagedKey.test.js` — staged rotation unit tests
