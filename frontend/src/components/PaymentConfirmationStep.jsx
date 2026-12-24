@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { IconAlertTriangle, IconCheck, IconCopy } from "./Icons";
 import { useFiatConversion } from "../hooks/useFiatConversion";
 import { submitPayment } from "../services/api";
+import { formatCurrency } from "../utils/formatCurrency";
 
 /**
  * Truncates long Stellar wallet addresses for clean display.
@@ -401,7 +402,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
                 </div>
                 {fiatAmount != null && (
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    ≈ ${fiatAmount.toFixed(2)} USD (rate: ${rate}/XLM)
+                    ≈ {formatCurrency(fiatAmount, "USD")} (rate: {formatCurrency(rate, "USD")}/XLM)
                   </div>
                 )}
               </div>
@@ -485,7 +486,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
             <ConfirmRow label="Student">{student.name}</ConfirmRow>
             <ConfirmRow label="Amount Paid">
               <strong>{totalSelectedXlm.toFixed(2)} {currency}</strong>
-              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>(≈ ${fiatAmount} USD)</span>}
+              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>(≈ {formatCurrency(fiatAmount, "USD")})</span>}
             </ConfirmRow>
             <ConfirmRow label="Transaction Hash">
               <span style={{ fontFamily: "monospace", fontSize: "0.75rem", wordBreak: "break-all" }}>

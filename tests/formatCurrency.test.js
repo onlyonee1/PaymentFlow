@@ -1,31 +1,6 @@
 'use strict';
 
-/**
- * Tests for formatCurrency.js
- *
- * formatCurrency.js uses ES module syntax (export) which the root Jest config
- * does not transform. We inline the function here so the tests run without
- * requiring a Babel transform, while still testing the exact same logic.
- *
- * The canonical implementation lives in frontend/src/utils/formatCurrency.js.
- * Any change to that file must be reflected here.
- */
-
-// ── Inline the function under test (mirrors formatCurrency.js exactly) ────────
-
-function formatCurrency(amount, localCurrency) {
-  if (!localCurrency) return `${amount}`;
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: localCurrency,
-    }).format(amount);
-  } catch {
-    return `${amount} ${localCurrency}`;
-  }
-}
-
-// ── Tests ─────────────────────────────────────────────────────────────────────
+const { formatCurrency } = require('../frontend/src/utils/formatCurrency');
 
 describe('formatCurrency', () => {
   test('returns amount as string when localCurrency is null', () => {
@@ -44,20 +19,30 @@ describe('formatCurrency', () => {
     expect(formatCurrency(100, 'INVALID')).toBe('100 INVALID');
   });
 
-  test('returns correctly formatted USD amount', () => {
-    const result = formatCurrency(100, 'USD');
-    // Intl output varies by locale/platform; just verify it contains "100" and no throw
-    expect(result).toContain('100');
-    expect(typeof result).toBe('string');
+  test('formats grouping and places the symbol and currency code for US English', () => {
+    expect(formatCurrency(1234.56, 'USD', 'en-US')).toBe('$1,234.56\u00a0USD');
+  });
+
+  test('uses the selected locale grouping and decimal separators', () => {
+    const result = formatCurrency(1234.56, 'EUR', 'de-DE');
+    expect(result).toContain('1.234,56');
+    expect(result).toContain('€');
+    expect(result).toContain('EUR');
+  });
+
+  test('uses accounting notation for negative amounts and keeps the code', () => {
+    const result = formatCurrency(-1234.56, 'USD', 'en-US');
+    expect(result).toContain('($1,234.56)');
+    expect(result).toContain('USD');
+  });
+
+  test('falls back from an invalid locale without dropping the currency code', () => {
+    const result = formatCurrency(1234.56, 'USD', 'invalid_locale');
+    expect(result).toContain('USD');
+    expect(result).toContain('1');
   });
 
   test('handles zero amount', () => {
     expect(formatCurrency(0, null)).toBe('0');
-  });
-
-  test('handles decimal amounts with valid currency', () => {
-    const result = formatCurrency(1234.56, 'USD');
-    expect(result).toContain('1');
-    expect(typeof result).toBe('string');
   });
 });

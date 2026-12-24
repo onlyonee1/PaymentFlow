@@ -7,16 +7,26 @@ import i18n from "../i18n";
  * @returns {string|undefined}
  */
 function resolveLocale(locale) {
-  if (locale) return locale;
-  if (typeof i18n !== "undefined" && i18n && i18n.resolvedLanguage) {
-    return i18n.resolvedLanguage;
-  }
-  if (typeof window !== "undefined" && window.localStorage) {
+  const candidates = [locale, i18n?.resolvedLanguage];
+
+  if (typeof window !== "undefined") {
     try {
-      const stored = window.localStorage.getItem("locale");
-      if (stored) return stored;
+      const stored = window.localStorage?.getItem("locale");
+      if (stored) candidates.push(stored);
     } catch {}
   }
+
+  if (typeof navigator !== "undefined" && navigator.language) {
+    candidates.push(navigator.language);
+  }
+
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    try {
+      return Intl.getCanonicalLocales(candidate.trim())[0];
+    } catch {}
+  }
+
   return undefined;
 }
 
@@ -29,15 +39,24 @@ function resolveLocale(locale) {
  * @returns {string}
  */
 export function formatCurrency(amount, localCurrency, locale) {
-  if (!localCurrency) return `${amount}`;
+  if (localCurrency == null || !String(localCurrency).trim()) return `${amount}`;
+  const currencyCode = String(localCurrency).trim().toUpperCase();
   const effectiveLocale = resolveLocale(locale);
   try {
-    return new Intl.NumberFormat(effectiveLocale, {
+    const formatted = new Intl.NumberFormat(effectiveLocale, {
       style: "currency",
-      currency: localCurrency,
+      currency: currencyCode,
+      currencyDisplay: "symbol",
+      currencySign: "accounting",
     }).format(amount);
+    return `${formatted}\u00a0${currencyCode}`;
   } catch {
-    return `${amount} ${localCurrency}`;
+    try {
+      const formatted = new Intl.NumberFormat(effectiveLocale).format(amount);
+      return `${formatted} ${currencyCode}`;
+    } catch {
+      return `${amount} ${currencyCode}`;
+    }
   }
 }
 
