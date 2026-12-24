@@ -4,20 +4,27 @@ This is the shortest supported path from a fresh clone to a running PaymentFlow 
 
 ## Prerequisites
 
-- Git
-- Node.js 20.11.0 (see `.nvmrc`) and npm
-- Docker Engine with Docker Compose v2
-- `curl` and `openssl`
+| Tool | Required version | Notes |
+|------|-----------------|-------|
+| Git | any recent | — |
+| Node.js | 20.11.0 | see `.nvmrc`; use `nvm use` to switch |
+| npm | bundled with Node | v10+ |
+| Docker Engine | any recent | with Docker Compose **v2** (`docker compose`, not `docker-compose`) |
+| Redis | 7.x | only needed when running the backend outside Docker |
+| `curl` | any | health checks |
+| `openssl` | any | secret generation |
+
+> **Docker Compose v2 required.** The commands below use `docker compose` (space, not hyphen). Docker Compose v1 (`docker-compose`) is not supported. Run `docker compose version` to confirm v2 is available.
 
 Check the versions before starting:
 
 ```bash
-node --version
+node --version       # expect v20.11.0
 npm --version
-docker compose version
+docker compose version   # expect Docker Compose version v2.x.x
 ```
 
-## Clone and Install
+## Clone and Install (~3 min)
 
 ```bash
 git clone https://github.com/onlyonee1/PaymentFlow.git
@@ -30,7 +37,7 @@ npm ci
 
 The root dependencies support the repository-wide tests. The backend and frontend installs support their package-local tests, linting, and development commands.
 
-## Configure Local Environment
+## Configure Local Environment (~2 min)
 
 Create the three local environment files. They are ignored by Git and must not be committed.
 
@@ -55,7 +62,7 @@ openssl rand -base64 32
 
 The root `.env` is used by Docker Compose. The backend file is used by backend scripts and host-run processes; keep their secrets consistent when switching between modes. `SCHOOL_WALLET_ADDRESS` is optional for startup. A valid Stellar testnet address is required only for migration or seed flows that create a school; see [Stellar testnet setup](stellar-integration.md#testnet-setup-for-contributors).
 
-## Start the Local Stack
+## Start the Local Stack (~2 min; first build may take 5 min)
 
 Run the complete stack so MongoDB stays on its internal network and can provide the replica set required by MongoDB transactions:
 
@@ -83,7 +90,7 @@ docker compose down
 
 To remove local database volumes and start over, use `docker compose down -v`; this deletes local MongoDB data.
 
-## Tests and First Change
+## Tests and First Change (~2 min for fast checks)
 
 Run the fast repository checks before editing:
 
@@ -109,7 +116,31 @@ docker compose up --build -d backend frontend
 curl http://localhost:5000/health
 ```
 
+## Contract Simulation
+
+To run the local Soroban contract simulation (required for testing payment contract flows):
+
+```bash
+node scripts/contract-simulation.js
+```
+
+Expected output: a JSON fixture confirming the simulated escrow contract deployed to testnet. This step requires `SCHOOL_WALLET_ADDRESS` to be set in `backend/.env`. See [Stellar testnet setup](stellar-integration.md#testnet-setup-for-contributors).
+
+Estimated time: under 60 seconds on a healthy Horizon connection.
+
+## Seed Data
+
+Seeding is optional and requires a host-reachable MongoDB plus a valid Stellar public address. The default Compose file does not publish MongoDB's port, so run this with a local MongoDB or a deliberate Compose override that publishes MongoDB only to `127.0.0.1`:
+
+```bash
+npm run seed
+```
+
+Seeding takes under 30 seconds on a cold start. The script reads `backend/.env`, creates the default `SCH001` demo school, and is safe to rerun. Use only synthetic local data; never put real student, credential, wallet-secret, or personally identifiable information in fixtures or logs.
+
 ## Troubleshooting
+
+For Docker-specific issues, see [docs/docker-troubleshooting.md](docker-troubleshooting.md). For Horizon cursor-polling problems, see [docs/horizon-cursor-polling.md](horizon-cursor-polling.md).
 
 ### Compose does not start
 
@@ -145,13 +176,7 @@ Run `npm ci` in the directory whose test command failed. Use the root test comma
 
 ### Seed data is missing
 
-Seeding is optional and requires a host-reachable MongoDB plus a valid Stellar public address. The default Compose file does not publish MongoDB's port, so run this with a local MongoDB or a deliberate Compose override that publishes MongoDB only to `127.0.0.1`:
-
-```bash
-npm run seed
-```
-
-The script reads `backend/.env`, creates the default `SCH001` demo school, and is safe to rerun. Use only synthetic local data; never put real student, credential, wallet-secret, or personally identifiable information in fixtures or logs.
+See the [Seed Data](#seed-data) section above. Ensure `SCHOOL_WALLET_ADDRESS` is set in `backend/.env` and that MongoDB is reachable from the host.
 
 ## Useful Commands
 

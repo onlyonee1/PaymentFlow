@@ -25,10 +25,10 @@ Thank you for your interest in contributing to StellarEduPay! This guide will he
 
 Before you begin, ensure you have the following installed:
 
-- **Node.js** (v18 or higher)
-- **npm** (v9 or higher)
+- **Node.js** 20.11.0 (see `.nvmrc`)
+- **npm** (v10 or higher)
 - **MongoDB** (v7 or higher) OR **Docker** (for containerized setup)
-- **Redis** (v6 or higher) - required for BullMQ retry queue
+- **Redis** 7.x - required for BullMQ retry queue
 - **Git** for version control
 
 ### First-Time Setup
@@ -45,16 +45,16 @@ For a complete containerized environment:
 
 ```bash
 # Build and start all services
-docker-compose up --build
+docker compose up --build
 
 # Run in detached mode
-docker-compose up -d
+docker compose up -d
 
 # View logs
-docker-compose logs -f backend
+docker compose logs -f backend
 
 # Stop all services
-docker-compose down
+docker compose down
 ```
 
 ### Database Migrations
@@ -62,8 +62,7 @@ docker-compose down
 If you need to run database migrations:
 
 ```bash
-cd backend
-node migrations/001_backfill_remaining_balance.js
+(cd backend && npm run migrate)
 ```
 
 ---
