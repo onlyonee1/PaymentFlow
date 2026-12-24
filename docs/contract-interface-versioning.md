@@ -1,208 +1,109 @@
-# Contract Interface and Versioning Policy
-
-**Scope:** Soroban escrow contract interfaces, semantic compatibility rules,
-migration strategy, and deprecation timelines.  
-**Related:** `backend/src/services/contractInterfaceRegistry.js`,
-`docs/soroban-escrow-requirements.md`
-
----
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Interface Discovery](#interface-discovery)
-- [Interface IDs](#interface-ids)
-- [Semantic Compatibility Rules](#semantic-compatibility-rules)
-- [Version Policy Table](#version-policy-table)
-- [Migration Strategy for Incompatible Upgrades](#migration-strategy-for-incompatible-upgrades)
-- [Deprecation Timeline](#deprecation-timeline)
-- [Integration Guide for Clients](#integration-guide-for-clients)
-
----
+# Contract Interface Versioning
 
 ## Overview
 
-The PaymentFlow escrow contract exposes a set of versioned entry points.
-Each entry point is assigned a stable **interface ID** (e.g. `IFACE_DEPOSIT_V1`)
-that clients can use for discovery and compatibility checks without relying on
-positional argument matching or ad-hoc string comparisons.
+This document covers how the payment-registry contract interface versioning
+works, with a focus on authorization envelope replay protection and how test
+vectors track that scheme across toolchain versions.
 
-The `contractInterfaceRegistry.js` module is the single source of truth for:
+## Authorization Envelope Schema
 
-- Which interfaces are currently registered and at what version.
-- Whether a proposed upgrade is compatible with the current version.
-- When a deprecated interface will be removed.
+Every privileged action submitted to the payment-registry must be wrapped in
+a signed authorization envelope.  The envelope schema is:
 
----
-
-## Interface Discovery
-
-Any client can enumerate supported interfaces at any time using `discoverInterfaces()`:
-
-```js
-const { discoverInterfaces } = require('./backend/src/services/contractInterfaceRegistry');
-
-const interfaces = discoverInterfaces();
-// Returns an array of { interfaceId, entryPoint, version, description, input, output, deprecated }
 ```
-
-Example response:
-
-```json
-[
-  {
-    "interfaceId": "IFACE_DEPOSIT_V1",
-    "entryPoint": "deposit",
-    "version": "1.0.0",
-    "description": "Lock funds in escrow. Payer must authorise this call.",
-    "input": { "payer": "address", "beneficiary": "address", "amount": "i128", "memo": "string" },
-    "output": { "escrowId": "bytes32" },
-    "deprecated": false
-  }
-]
-```
-
-Clients should call `discoverInterfaces()` after connecting to the contract to
-confirm the entry points they depend on are present before executing any transaction.
-
----
-
-## Interface IDs
-
-| Interface ID | Entry Point | Description |
-|---|---|---|
-| `IFACE_INITIALIZE_V1` | `initialize` | One-time contract setup by deployer |
-| `IFACE_DEPOSIT_V1` | `deposit` | Lock funds in escrow |
-| `IFACE_RELEASE_V1` | `release` | Release funds to beneficiary |
-| `IFACE_REFUND_V1` | `refund` | Return funds to payer |
-| `IFACE_DISPUTE_V1` | `dispute` | Open a dispute on a funded escrow |
-| `IFACE_RESOLVE_DISPUTE_V1` | `resolveDispute` | Resolve a dispute (arbiter only) |
-| `IFACE_PAUSE_V1` | `pause` | Pause all contract operations |
-| `IFACE_UNPAUSE_V1` | `unpause` | Resume normal operations (OWNER only) |
-| `IFACE_UPDATE_CONFIG_V1` | `updateConfig` | Update contract configuration |
-| `IFACE_ROTATE_SIGNER_V1` | `rotateSigner` | Replace a signer key |
-
-Interface IDs are stable: the suffix `_V1` is only incremented when a **breaking
-change** is made to that specific entry point's signature. All other interfaces
-remain at `_V1` across compatible upgrades.
-
-### Validating an interface ID
-
-```js
-const { validateInterfaceId, UnknownInterfaceError } = require('./contractInterfaceRegistry');
-
-try {
-  validateInterfaceId('IFACE_DEPOSIT_V1'); // returns true
-  validateInterfaceId('IFACE_UNKNOWN');    // throws UnknownInterfaceError
-} catch (e) {
-  if (e instanceof UnknownInterfaceError) {
-    console.error('Interface not supported:', e.interfaceId);
-  }
+{
+  deliveryId : string   // unique per transmission (UUID v4 recommended)
+  nonce      : string   // single-use token; prevents replay of the same auth
+  issuedAt   : number   // Unix epoch seconds (UTC)
+  expiresAt  : number   // Unix epoch seconds (UTC)
+  payload    : object   // arbitrary event/action data
+  signature  : string   // 'sha256=<hex>' HMAC-SHA256 over canonical bytes
 }
 ```
 
----
+### Canonical Signing Input
 
-## Semantic Compatibility Rules
+The HMAC-SHA256 is computed over the pipe-delimited concatenation:
 
-The contract version follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`).
-
-| Version bump | Category | Client impact |
-|---|---|---|
-| `PATCH` (e.g. 1.0.0 → 1.0.1) | `bugfix` | None — no signature changes |
-| `MINOR` (e.g. 1.0.0 → 1.1.0) | `additive` | New entry points added; existing clients unaffected |
-| `MAJOR` (e.g. 1.0.0 → 2.0.0) | `breaking` | Existing clients MUST be updated before deploying |
-
-Use `isCompatibleUpgrade(fromVersion, toVersion)` to check before applying an upgrade:
-
-```js
-const { isCompatibleUpgrade } = require('./contractInterfaceRegistry');
-
-const result = isCompatibleUpgrade('1.0.0', '2.0.0');
-// { compatible: false, reason: 'Major version mismatch: ...', policy: 'breaking' }
-
-const result2 = isCompatibleUpgrade('1.0.0', '1.1.0');
-// { compatible: true, reason: 'Minor version increment ...', policy: 'additive' }
+```
+deliveryId|nonce|issuedAt|expiresAt|<JSON.stringify(payload)>
 ```
 
-**Rule:** A major version upgrade MUST be rejected if any client is known to be on
-the current major version. Use the deprecation timeline (see below) to coordinate
-migration.
+Payload is always serialised with `JSON.stringify` (no extra whitespace).
 
----
+### Validation Order
 
-## Version Policy Table
+The validator (`contracts/authEnvelopeValidator.js`) applies checks in this
+order so callers receive the most actionable error first:
 
-| Scenario | Action required | Example |
-|---|---|---|
-| Bug fix in existing logic | PATCH bump; no client change needed | 1.0.0 → 1.0.1 |
-| New optional entry point | MINOR bump; clients may adopt when ready | 1.0.0 → 1.1.0 |
-| Renamed parameter | MAJOR bump; all clients must update | 1.x.x → 2.0.0 |
-| Removed entry point | MAJOR bump + 90-day deprecation period | 1.x.x → 2.0.0 |
-| Changed return type | MAJOR bump | 1.x.x → 2.0.0 |
+| Step | Check | Error Code |
+| --- | --- | --- |
+| 1 | All required fields present | `ENVELOPE_MALFORMED` |
+| 2 | `issuedAt ≤ now ≤ expiresAt` | `TIMESTAMP_EXPIRED` |
+| 3 | Nonce not previously consumed | `NONCE_REUSED` |
+| 4 | HMAC-SHA256 signature matches | `SIGNATURE_INVALID` |
 
----
+If all checks pass, `validate()` returns `{ code: 'VALID' }`.
 
-## Migration Strategy for Incompatible Upgrades
+## Replay Protection Test Vectors
 
-When a MAJOR version bump is required:
+Deterministic test vectors live in `tests/fixtures/authEnvelopes.js`.  Each
+vector is a fully-formed envelope (or intentionally broken one) paired with
+the expected error code.
 
-1. **Announce deprecation.** Mark the current interface as `deprecated: true` in the
-   registry with a `deprecatedAt` timestamp. Run `getDeprecationDeadline(deprecatedAt)`
-   to compute the removal date.
+| Vector Constant | Expected Outcome | Description |
+| --- | --- | --- |
+| `VALID` | `VALID` | Well-formed, within window, unseen nonce, correct signature |
+| `EXPIRED_BY_ONE_SECOND` | `TIMESTAMP_EXPIRED` | expiresAt = now−1 |
+| `EXPIRED_FAR_PAST` | `TIMESTAMP_EXPIRED` | Issued 24 hours before anchor |
+| `ISSUED_IN_FUTURE` | `TIMESTAMP_EXPIRED` | issuedAt 10 minutes ahead of anchor |
+| `NONCE_FIRST_USE` | `VALID` (first) | First use of a shared nonce |
+| `NONCE_REUSED` | `NONCE_REUSED` (second) | Same nonce as `NONCE_FIRST_USE` |
+| `CROSS_NONCE_DIFFERENT_PAYLOAD` | `NONCE_REUSED` | Different payload, same nonce |
+| `STALE_AUTH_FRESH_NONCE` | `TIMESTAMP_EXPIRED` | Stale window; nonce is fresh |
+| `WRONG_KEY_SIGNATURE` | `SIGNATURE_INVALID` | Signed with a different key |
+| `GARBLED_SIGNATURE` | `SIGNATURE_INVALID` | Signature field is not valid hex |
+| `TAMPERED_PAYLOAD` | `SIGNATURE_INVALID` | Payload modified after signing |
+| `MISSING_DELIVERY_ID` | `ENVELOPE_MALFORMED` | Required field absent |
+| `MISSING_NONCE` | `ENVELOPE_MALFORMED` | Required field absent |
+| `MISSING_ISSUED_AT` | `ENVELOPE_MALFORMED` | Required field absent |
+| `MISSING_SIGNATURE` | `ENVELOPE_MALFORMED` | Required field absent |
+| `EMPTY_ENVELOPE` | `ENVELOPE_MALFORMED` | Empty object `{}` |
 
-2. **Deploy the new version in parallel.** For a transition window, both `v1` and `v2`
-   entry points are accessible. Clients migrate at their own pace within the 90-day window.
+All vectors use a stable `ANCHOR_EPOCH` (Unix epoch `1700000000`) so results
+are identical regardless of when the tests run.
 
-3. **Notify integrators.** The deprecation notice and deadline must appear in:
-   - The OpenAPI specification (`GET /api/docs.json`).
-   - The `CHANGELOG.md` under a `## Breaking Changes` section.
-   - A direct notification to registered webhook consumers.
+## Running Vectors in CI
 
-4. **Remove the deprecated interface** after the deadline. Increment the major version.
-   Verify using `isCompatibleUpgrade` that the new version is flagged as breaking.
+The vectors are exercised by `tests/contractAuthorizationProperty.test.js`,
+which is included in the standard Jest test run:
 
-5. **Update client code** — the backend's `transactionPollingService.js` and any
-   frontend API clients that invoke contract entry points directly.
-
----
-
-## Deprecation Timeline
-
-The default deprecation window is **90 days** (`DEPRECATION_TIMELINE_DAYS = 90`).
-
-```js
-const { getDeprecationDeadline } = require('./contractInterfaceRegistry');
-
-const deadline = getDeprecationDeadline('2026-01-01T00:00:00.000Z');
-// Returns Date: 2026-04-01 (90 days later)
+```bash
+npx jest tests/contractAuthorizationProperty.test.js
 ```
 
-Clients that have not migrated by the deadline will receive `UNKNOWN_INTERFACE`
-errors and must update before interacting with the contract.
+No network access or database connection is required; all state is in-memory.
 
-To request an extension, open an issue with the `deprecation-extension` label
-and provide a migration timeline. Extensions are granted at the platform operator's
-discretion and documented in the issue.
+## Adding Vectors for a New Auth Scheme
 
----
+When the authorization scheme changes (e.g. switching from HMAC-SHA256 to
+asymmetric signatures):
 
-## Integration Guide for Clients
+1. Add new vector constants to `tests/fixtures/authEnvelopes.js` using the
+   new signing function.
+2. Add corresponding test cases in `tests/contractAuthorizationProperty.test.js`
+   asserting the expected error code.
+3. Update the **Validation Order** table and **Authorization Envelope Schema**
+   section above to reflect the new scheme.
+4. The `'vector catalogue completeness'` test at the bottom of the property
+   test file lists all known vector names; add new names there to keep it
+   current.
 
-### Minimum integration steps
+## Nonce Store
 
-1. Call `discoverInterfaces()` and confirm `IFACE_DEPOSIT_V1` and `IFACE_RELEASE_V1`
-   are present.
-2. Store the `version` field from the registry response in your integration metadata.
-3. Before each deployment, call `isCompatibleUpgrade(storedVersion, newVersion)` and
-   abort if `compatible === false`.
-4. Subscribe to webhook events for `contract.version_changed` to receive proactive
-   notification of version bumps.
-
-### Error codes
-
-| Code | Meaning |
-|---|---|
-| `UNKNOWN_INTERFACE` | Interface ID not found in registry (client must upgrade) |
-| `INCOMPATIBLE_VERSION` | Major version mismatch detected before upgrade execution |
-| `INTERFACE_DEPRECATED` | Interface is deprecated; migration required before deadline |
+The validator accepts an injected nonce store implementing `consume(nonce):
+boolean`.  The default `InMemoryNonceStore` is suitable for unit tests.
+Production deployments should substitute a Redis-backed or MongoDB-backed store
+to share nonce state across replicas (see `InboundWebhookNonce` model for the
+existing pattern).

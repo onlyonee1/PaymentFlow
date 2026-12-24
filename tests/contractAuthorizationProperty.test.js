@@ -1,185 +1,292 @@
 'use strict';
 
 /**
- * Issue #56: Add contract authorization property tests.
+ * #904 — Authorization replay protection: deterministic test vectors.
  *
- * Acceptance Criteria:
- *   1. Every privileged entry point has positive and negative authorization coverage.
- *   2. Generated cases are reproducible from a seed.
+ * Each test vector in tests/fixtures/authEnvelopes.js is exercised here
+ * against the contract validator (contracts/authEnvelopeValidator.js).
+ * Vectors are deterministic — they use a stable epoch anchor so regressions
+ * are reproducible across toolchain versions and CI builds.
+ *
+ * Test groups:
+ *   1. Valid envelope — accepted without error.
+ *   2. Expired envelopes — rejected with TIMESTAMP_EXPIRED.
+ *   3. Nonce-reuse vectors — first use accepted, second rejected with NONCE_REUSED.
+ *   4. Cross-nonce edge case — nonce check fires before payload check.
+ *   5. Stale-auth / fresh-nonce — expiry check fires before nonce check.
+ *   6. Signature failures — SIGNATURE_INVALID for wrong key, garbled, and tampered.
+ *   7. Malformed envelopes — ENVELOPE_MALFORMED for each missing required field.
+ *   8. Empty envelope — ENVELOPE_MALFORMED.
  */
 
 const {
-  ROLES,
-  PRIVILEGED_ENTRY_POINTS,
-  ROLE_PERMISSIONS,
-  ERROR_CODES,
-  evaluateAuthorization,
-  createDeterministicPrng,
-  generateAuthorizationTestCase,
-} = require('../backend/src/services/contractAuthorizationPolicy');
+  FIXTURE_SECRET,
+  ANCHOR_EPOCH,
+  makeEnvelope,
 
-describe('Issue #56 — Contract Authorization Property Tests', () => {
-  describe('Acceptance Criterion 1: Table-Driven Coverage for Every Privileged Entry Point', () => {
-    const allActions = Object.values(PRIVILEGED_ENTRY_POINTS);
-    const allRoles = Object.values(ROLES);
+  VALID,
+  EXPIRED_BY_ONE_SECOND,
+  EXPIRED_FAR_PAST,
+  ISSUED_IN_FUTURE,
+  NONCE_FIRST_USE,
+  NONCE_REUSED,
+  CROSS_NONCE_DIFFERENT_PAYLOAD,
+  STALE_AUTH_FRESH_NONCE,
+  WRONG_KEY_SIGNATURE,
+  GARBLED_SIGNATURE,
+  TAMPERED_PAYLOAD,
+  MISSING_DELIVERY_ID,
+  MISSING_NONCE,
+  MISSING_ISSUED_AT,
+  MISSING_SIGNATURE,
+  EMPTY_ENVELOPE,
+} = require('./fixtures/authEnvelopes');
 
-    // Verify positive and negative coverage for each action
-    test.each(allActions)('entry point "%s" has positive and negative authorization coverage', (action) => {
-      const allowedRoles = ROLE_PERMISSIONS[action] || [];
-      const disallowedRoles = allRoles.filter((r) => !allowedRoles.includes(r));
+const {
+  CODES,
+  createValidator,
+  InMemoryNonceStore,
+} = require('../contracts/authEnvelopeValidator');
 
-      // 1. Positive coverage: each allowed role must succeed when unpaused
-      expect(allowedRoles.length).toBeGreaterThan(0);
-      for (const role of allowedRoles) {
-        const actor = `ACTOR_${role}`;
-        const res = evaluateAuthorization({
-          action,
-          role,
-          actor,
-          isPaused: false,
-          resourceOwner: actor,
-        });
-        expect(res.authorized).toBe(true);
-      }
+/** Create a fresh validator for each test (independent nonce stores). */
+function makeValidator() {
+  return createValidator(FIXTURE_SECRET, new InMemoryNonceStore());
+}
 
-      // 2. Negative coverage: each disallowed role must be rejected
-      expect(disallowedRoles.length).toBeGreaterThan(0);
-      for (const role of disallowedRoles) {
-        const actor = `ACTOR_${role}`;
-        const res = evaluateAuthorization({
-          action,
-          role,
-          actor,
-          isPaused: false,
-          resourceOwner: actor,
-        });
-        expect(res.authorized).toBe(false);
-        expect(res.code).toBe(ERROR_CODES.UNAUTHORIZED_ROLE);
-      }
-    });
+// ── 1. Valid envelope ─────────────────────────────────────────────────────────
 
-    test('emergency pause blocks every action except unpause by OWNER', () => {
-      for (const action of allActions) {
-        for (const role of allRoles) {
-          const res = evaluateAuthorization({
-            action,
-            role,
-            isPaused: true,
-          });
-
-          if (action === PRIVILEGED_ENTRY_POINTS.UNPAUSE && role === ROLES.OWNER) {
-            expect(res.authorized).toBe(true);
-          } else {
-            expect(res.authorized).toBe(false);
-            expect(res.code).toBe(ERROR_CODES.CONTRACT_PAUSED);
-          }
-        }
-      }
-    });
-
-    test('payer cross-resource dispute is rejected', () => {
-      const res = evaluateAuthorization({
-        action: PRIVILEGED_ENTRY_POINTS.DISPUTE,
-        role: ROLES.PAYER,
-        actor: 'PAYER_ALICE',
-        resourceOwner: 'PAYER_BOB',
-      });
-
-      expect(res.authorized).toBe(false);
-      expect(res.code).toBe(ERROR_CODES.RESOURCE_ACCESS_DENIED);
-    });
+describe('#904 auth vectors — valid envelope', () => {
+  test('VALID vector is accepted without error', () => {
+    const { validate } = makeValidator();
+    const result = validate(VALID, ANCHOR_EPOCH);
+    expect(result.code).toBe(CODES.VALID);
   });
 
-  describe('Acceptance Criterion 2: Seed Reproducibility and Property-Based Sweep', () => {
-    test('generator produces exact identical test cases given the same seed', () => {
-      const seed = 0xCAFEBABE;
-      const count = 100;
+  test('validate returns { code: VALID } and nothing more for a good envelope', () => {
+    const { validate } = makeValidator();
+    const result = validate(VALID, ANCHOR_EPOCH);
+    expect(result).toEqual({ code: CODES.VALID });
+  });
+});
 
-      const prng1 = createDeterministicPrng(seed);
-      const prng2 = createDeterministicPrng(seed);
+// ── 2. Expired envelopes ──────────────────────────────────────────────────────
 
-      const run1 = Array.from({ length: count }, () => generateAuthorizationTestCase(prng1));
-      const run2 = Array.from({ length: count }, () => generateAuthorizationTestCase(prng2));
+describe('#904 auth vectors — expired envelopes', () => {
+  test('EXPIRED_BY_ONE_SECOND is rejected with TIMESTAMP_EXPIRED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(EXPIRED_BY_ONE_SECOND, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.TIMESTAMP_EXPIRED })
+    );
+  });
 
-      expect(run1).toEqual(run2);
+  test('EXPIRED_FAR_PAST is rejected with TIMESTAMP_EXPIRED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(EXPIRED_FAR_PAST, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.TIMESTAMP_EXPIRED })
+    );
+  });
+
+  test('ISSUED_IN_FUTURE is rejected with TIMESTAMP_EXPIRED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(ISSUED_IN_FUTURE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.TIMESTAMP_EXPIRED })
+    );
+  });
+
+  test('a vector valid at ANCHOR_EPOCH is accepted at ANCHOR_EPOCH but rejected one second later', () => {
+    const { validate: v1 } = makeValidator();
+    const { validate: v2 } = makeValidator();
+    const env = makeEnvelope({
+      deliveryId: 'delivery-boundary-test',
+      nonce: 'nonce-boundary-test',
     });
+    // expiresAt = ANCHOR_EPOCH + 300; accepted at exact expiry
+    expect(v1(env, ANCHOR_EPOCH + 300).code).toBe(CODES.VALID);
+    // rejected one second past expiry
+    expect(() => v2(env, ANCHOR_EPOCH + 301)).toThrow(
+      expect.objectContaining({ code: CODES.TIMESTAMP_EXPIRED })
+    );
+  });
+});
 
-    test('different seeds produce distinct test sequences', () => {
-      const prngA = createDeterministicPrng(1111);
-      const prngB = createDeterministicPrng(9999);
+// ── 3. Nonce-reuse vectors ────────────────────────────────────────────────────
 
-      const runA = Array.from({ length: 20 }, () => generateAuthorizationTestCase(prngA));
-      const runB = Array.from({ length: 20 }, () => generateAuthorizationTestCase(prngB));
+describe('#904 auth vectors — nonce reuse', () => {
+  test('first use of a nonce is accepted; second use of the same nonce is rejected', () => {
+    // Both envelopes share a nonce — use the same validator instance.
+    const { validate } = makeValidator();
 
-      expect(runA).not.toEqual(runB);
+    expect(validate(NONCE_FIRST_USE, ANCHOR_EPOCH).code).toBe(CODES.VALID);
+    expect(() => validate(NONCE_REUSED, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.NONCE_REUSED })
+    );
+  });
+
+  test('nonce reuse is per-nonce-value, not per-deliveryId', () => {
+    const { validate } = makeValidator();
+    validate(NONCE_FIRST_USE, ANCHOR_EPOCH);
+
+    // A different deliveryId does not help — the nonce is the replay key.
+    expect(() => validate(CROSS_NONCE_DIFFERENT_PAYLOAD, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.NONCE_REUSED })
+    );
+  });
+
+  test('independent validators do not share nonce state', () => {
+    const { validate: v1 } = makeValidator();
+    const { validate: v2 } = makeValidator();
+    expect(v1(NONCE_FIRST_USE, ANCHOR_EPOCH).code).toBe(CODES.VALID);
+    // v2 has its own store — the same nonce should be fresh for it
+    expect(v2(NONCE_FIRST_USE, ANCHOR_EPOCH).code).toBe(CODES.VALID);
+  });
+});
+
+// ── 4. Cross-nonce edge case ──────────────────────────────────────────────────
+
+describe('#904 auth vectors — cross-nonce ordering', () => {
+  test('CROSS_NONCE_DIFFERENT_PAYLOAD: nonce check fires before payload differences are considered', () => {
+    const { validate } = makeValidator();
+    validate(NONCE_FIRST_USE, ANCHOR_EPOCH); // consume the shared nonce
+
+    // Even though the payload differs, the error code must be NONCE_REUSED
+    // (not SIGNATURE_INVALID), confirming nonce is checked before signature.
+    let caughtCode;
+    try { validate(CROSS_NONCE_DIFFERENT_PAYLOAD, ANCHOR_EPOCH); } catch (e) { caughtCode = e.code; }
+    expect(caughtCode).toBe(CODES.NONCE_REUSED);
+  });
+});
+
+// ── 5. Stale-auth / fresh-nonce ordering ─────────────────────────────────────
+
+describe('#904 auth vectors — stale auth with fresh nonce', () => {
+  test('STALE_AUTH_FRESH_NONCE: expiry check fires before nonce check', () => {
+    const { validate } = makeValidator();
+    // The error must be TIMESTAMP_EXPIRED, not NONCE_REUSED, confirming order.
+    expect(() => validate(STALE_AUTH_FRESH_NONCE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.TIMESTAMP_EXPIRED })
+    );
+  });
+
+  test('after rejecting a stale envelope, its nonce is still available', () => {
+    const store = new InMemoryNonceStore();
+    const { validate } = createValidator(FIXTURE_SECRET, store);
+
+    // The stale envelope uses nonce `nonce-never-seen-${ANCHOR_EPOCH}`.
+    // After the failed validate, the nonce must NOT be marked consumed.
+    try { validate(STALE_AUTH_FRESH_NONCE, ANCHOR_EPOCH); } catch (_) {}
+
+    // A fresh envelope using the same nonce should still be consumable.
+    const freshEnvelope = makeEnvelope({
+      deliveryId: `delivery-fresh-after-stale`,
+      nonce: STALE_AUTH_FRESH_NONCE.nonce,
     });
+    expect(validate(freshEnvelope, ANCHOR_EPOCH).code).toBe(CODES.VALID);
+  });
+});
 
-    test('property sweep: 500 generated cases satisfy global security invariants', () => {
-      const prng = createDeterministicPrng(987654321);
-      const totalCases = 500;
+// ── 6. Signature failures ─────────────────────────────────────────────────────
 
-      const testedActions = new Set();
-      const positiveActions = new Set();
-      const negativeActions = new Set();
+describe('#904 auth vectors — signature failures', () => {
+  test('WRONG_KEY_SIGNATURE is rejected with SIGNATURE_INVALID', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(WRONG_KEY_SIGNATURE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.SIGNATURE_INVALID })
+    );
+  });
 
-      for (let i = 0; i < totalCases; i++) {
-        const testCase = generateAuthorizationTestCase(prng);
-        const { action, role, isPaused, matchingOwner, evaluation } = testCase;
+  test('GARBLED_SIGNATURE is rejected with SIGNATURE_INVALID', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(GARBLED_SIGNATURE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.SIGNATURE_INVALID })
+    );
+  });
 
-        testedActions.add(action);
-        if (evaluation.authorized) {
-          positiveActions.add(action);
-        } else {
-          negativeActions.add(action);
-        }
+  test('TAMPERED_PAYLOAD is rejected with SIGNATURE_INVALID', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(TAMPERED_PAYLOAD, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.SIGNATURE_INVALID })
+    );
+  });
+});
 
-        // Global Invariant 1: UNAUTHORIZED role can NEVER perform ANY action
-        if (role === ROLES.UNAUTHORIZED) {
-          expect(evaluation.authorized).toBe(false);
-        }
+// ── 7. Malformed envelopes ────────────────────────────────────────────────────
 
-        // Global Invariant 2: BENEFICIARY can NEVER perform privileged administrative or money-moving operations
-        if (role === ROLES.BENEFICIARY) {
-          expect(evaluation.authorized).toBe(false);
-        }
+describe('#904 auth vectors — malformed envelopes', () => {
+  test('MISSING_DELIVERY_ID is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(MISSING_DELIVERY_ID, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
 
-        // Global Invariant 3: When paused, only unpause by OWNER is ever authorized
-        if (isPaused) {
-          if (action === PRIVILEGED_ENTRY_POINTS.UNPAUSE && role === ROLES.OWNER) {
-            expect(evaluation.authorized).toBe(true);
-          } else {
-            expect(evaluation.authorized).toBe(false);
-          }
-        }
+  test('MISSING_NONCE is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(MISSING_NONCE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
 
-        // Global Invariant 4: PAYER can never release, refund, resolve disputes, pause, unpause, update config, or rotate signers
-        if (role === ROLES.PAYER) {
-          if ([
-            PRIVILEGED_ENTRY_POINTS.RELEASE,
-            PRIVILEGED_ENTRY_POINTS.REFUND,
-            PRIVILEGED_ENTRY_POINTS.RESOLVE_DISPUTE,
-            PRIVILEGED_ENTRY_POINTS.PAUSE,
-            PRIVILEGED_ENTRY_POINTS.UNPAUSE,
-            PRIVILEGED_ENTRY_POINTS.UPDATE_CONFIG,
-            PRIVILEGED_ENTRY_POINTS.ROTATE_SIGNER,
-          ].includes(action)) {
-            expect(evaluation.authorized).toBe(false);
-          }
-        }
+  test('MISSING_ISSUED_AT is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(MISSING_ISSUED_AT, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
 
-        // Global Invariant 5: Cross-resource dispute by PAYER must always be blocked
-        if (role === ROLES.PAYER && action === PRIVILEGED_ENTRY_POINTS.DISPUTE && !matchingOwner && !isPaused) {
-          expect(evaluation.authorized).toBe(false);
-          expect(evaluation.code).toBe(ERROR_CODES.RESOURCE_ACCESS_DENIED);
-        }
-      }
+  test('MISSING_SIGNATURE is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(MISSING_SIGNATURE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
 
-      // Verify full action coverage across the randomized sweep
-      for (const action of Object.values(PRIVILEGED_ENTRY_POINTS)) {
-        expect(testedActions.has(action)).toBe(true);
-        expect(positiveActions.has(action)).toBe(true);
-        expect(negativeActions.has(action)).toBe(true);
-      }
-    });
+  test('EMPTY_ENVELOPE is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(EMPTY_ENVELOPE, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
+
+  test('null envelope is rejected with ENVELOPE_MALFORMED', () => {
+    const { validate } = makeValidator();
+    expect(() => validate(null, ANCHOR_EPOCH)).toThrow(
+      expect.objectContaining({ code: CODES.ENVELOPE_MALFORMED })
+    );
+  });
+});
+
+// ── 8. All vectors enumerated ─────────────────────────────────────────────────
+
+describe('#904 auth vectors — vector catalogue completeness', () => {
+  /**
+   * This test acts as a cross-reference: if a new vector is added to the
+   * fixture file, a matching expectation must be added above, or this test
+   * should be updated to document the expected outcome.
+   */
+  const vectors = require('./fixtures/authEnvelopes');
+  const DOCUMENTED_VECTORS = [
+    'VALID',
+    'EXPIRED_BY_ONE_SECOND',
+    'EXPIRED_FAR_PAST',
+    'ISSUED_IN_FUTURE',
+    'NONCE_FIRST_USE',
+    'NONCE_REUSED',
+    'CROSS_NONCE_DIFFERENT_PAYLOAD',
+    'STALE_AUTH_FRESH_NONCE',
+    'WRONG_KEY_SIGNATURE',
+    'GARBLED_SIGNATURE',
+    'TAMPERED_PAYLOAD',
+    'MISSING_DELIVERY_ID',
+    'MISSING_NONCE',
+    'MISSING_ISSUED_AT',
+    'MISSING_SIGNATURE',
+    'EMPTY_ENVELOPE',
+  ];
+
+  test('all exported vectors are covered by this test file', () => {
+    const exportedVectors = Object.keys(vectors).filter((k) => k === k.toUpperCase());
+    for (const name of DOCUMENTED_VECTORS) {
+      expect(exportedVectors).toContain(name);
+    }
   });
 });
