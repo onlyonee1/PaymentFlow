@@ -90,6 +90,50 @@ describe('Kubernetes probe configuration (#118)', () => {
       const budget = parseInt(periodMatch[1], 10) * parseInt(failureMatch[1], 10);
       expect(budget).toBeGreaterThanOrEqual(60);
     });
+
+    it('defines exactly one livenessProbe (no duplicate that would override the first)', () => {
+      // A duplicate livenessProbe key causes Kubernetes to silently apply only
+      // the last one, which could be misconfigured (e.g. using initialDelaySeconds
+      // instead of relying on the startupProbe, triggering restart loops).
+      const count = (manifest.match(/^\s+livenessProbe:/gm) || []).length;
+      expect(count).toBe(1);
+    });
+
+    it('livenessProbe does not use initialDelaySeconds (startupProbe should gate liveness instead)', () => {
+      // Using initialDelaySeconds on livenessProbe is fragile — it is a fixed
+      // timer that does not adapt to actual startup duration.  The startupProbe
+      // provides a dynamic gate that hands off once the app is actually ready.
+      const livenessSection = manifest.slice(manifest.indexOf('livenessProbe:'));
+      const nextProbeIndex = livenessSection.indexOf('readinessProbe:');
+      const livenessBlock = livenessSection.slice(0, nextProbeIndex);
+      const livenessBlockNoComments = livenessBlock
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('#'))
+        .join('\n');
+      expect(livenessBlockNoComments).not.toContain('initialDelaySeconds');
+    });
+
+    it('readinessProbe periodSeconds is shorter than livenessProbe periodSeconds', () => {
+      // Readiness should react faster than liveness so traffic is restored
+      // quickly after a dependency recovers, while liveness uses a longer
+      // period to avoid false-positive restarts from brief GC pauses.
+      const livenessSection = manifest.slice(manifest.indexOf('livenessProbe:'));
+      const livenessTillReadiness = livenessSection.slice(
+        0,
+        livenessSection.indexOf('readinessProbe:')
+      );
+      const livenessPeriodMatch = livenessTillReadiness.match(/periodSeconds:\s*(\d+)/);
+
+      const readinessSection = manifest.slice(manifest.indexOf('readinessProbe:'));
+      const readinessPeriodMatch = readinessSection.match(/periodSeconds:\s*(\d+)/);
+
+      expect(livenessPeriodMatch).not.toBeNull();
+      expect(readinessPeriodMatch).not.toBeNull();
+
+      const livenessPeriod = parseInt(livenessPeriodMatch[1], 10);
+      const readinessPeriod = parseInt(readinessPeriodMatch[1], 10);
+      expect(readinessPeriod).toBeLessThan(livenessPeriod);
+    });
   });
 
   describe('frontend-deployment.yaml', () => {
