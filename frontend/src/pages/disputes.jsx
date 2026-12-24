@@ -12,6 +12,7 @@ import RequireAdmin from "../components/RequireAdmin";
 import EmptyState from "../components/EmptyState";
 import AccessiblePagination from "../components/AccessiblePagination";
 import DisputeStatusTracker from "../components/DisputeStatusTracker";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { useTranslation } from "react-i18next";
 import TimestampDisplay, { DISPLAY_MODE } from "../components/TimestampDisplay";
 import { useAdminAuthContext } from "../hooks/AdminAuthContext";
@@ -38,22 +39,29 @@ function StatusBadge({ status }) {
   );
 }
 
-function ResolveForm({ dispute, onResolved }) {
+export function ResolveForm({ dispute, onResolved }) {
   const { t } = useTranslation();
   const [note, setNote]         = useState("");
   const [status, setStatus]     = useState("resolved");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]       = useState(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!note.trim()) { setError(t("disputes.resolutionNoteRequired")); return; }
     setError(null);
+    setConfirmOpen(true);
+  }
+
+  async function handleConfirmResolution() {
     setSubmitting(true);
     try {
       const res = await resolveDispute(dispute._id, { resolutionNote: note.trim(), status });
+      setConfirmOpen(false);
       onResolved(res.data);
     } catch (err) {
+      setConfirmOpen(false);
       setError(getErrorMessage(err.response?.data?.code, err.response?.data?.error) || t("disputes.failedToResolve"));
     } finally {
       setSubmitting(false);
@@ -127,8 +135,32 @@ function ResolveForm({ dispute, onResolved }) {
         disabled={submitting}
         className="btn btn-primary"
       >
-        {submitting ? t("disputes.saving") : t("disputes.saveResolution")}
+        {submitting ? t("disputes.saving") : t("disputes.reviewResolution")}
       </button>
+      {confirmOpen && (
+        <ConfirmDialog
+          open={confirmOpen}
+          tier={status === "under_review" ? "LOW" : "HIGH"}
+          title={t("disputes.confirmResolutionTitle")}
+          description={t("disputes.confirmResolutionDescription", {
+            studentId: dispute.studentId,
+            txHash: `${dispute.txHash?.slice(0, 12) || "—"}…`,
+            status: t(`status.dispute.${status}`),
+          })}
+          confirmPhrase={
+            status === "resolved"
+              ? t("disputes.confirmResolvedPhrase")
+              : status === "rejected"
+                ? t("disputes.confirmRejectedPhrase")
+                : undefined
+          }
+          confirmLabel={t("disputes.confirmResolution", { status: t(`status.dispute.${status}`) })}
+          cancelLabel={t("actions.cancel")}
+          onConfirm={handleConfirmResolution}
+          onCancel={() => setConfirmOpen(false)}
+          loading={submitting}
+        />
+      )}
     </form>
   );
 }

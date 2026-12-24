@@ -100,7 +100,7 @@ export default function ConfirmDialog({
   // Keyboard handler
   const handleKeyDown = useCallback((e) => {
     if (!open) return;
-    if (e.key === "Escape" && meta.escapeClose) {
+    if (e.key === "Escape" && meta.escapeClose && !loading) {
       onCancel?.();
     }
     // Trap focus inside dialog
@@ -118,7 +118,7 @@ export default function ConfirmDialog({
         first?.focus();
       }
     }
-  }, [open, meta.escapeClose, onCancel]);
+  }, [open, meta.escapeClose, onCancel, loading]);
 
   useEffect(() => {
     document.addEventListener("keydown", handleKeyDown);
@@ -157,7 +157,7 @@ export default function ConfirmDialog({
   }
 
   function handleBackdropClick(e) {
-    if (e.target === e.currentTarget && meta.backdropClose) {
+    if (!loading && e.target === e.currentTarget && meta.backdropClose) {
       onCancel?.();
     }
   }

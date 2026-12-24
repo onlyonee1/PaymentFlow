@@ -27,6 +27,7 @@ The user must understand exactly what they are about to do and what the conseque
 Destructive or irreversible actions must require a deliberate, separate confirmation step.
 
 - [ ] Any action that cannot be undone (payment submission, dispute resolution, fee structure deletion) requires an explicit confirmation step beyond the initial form submit.
+- [ ] High-impact actions require typed confirmation, and confirmation copy names the affected records and any cascade or explicitly states that related records remain unchanged.
 - [ ] The confirmation step is visually distinct from the form — it is a separate modal, page, or clearly bounded review panel, not just a second click on the same button.
 - [ ] The confirmation shows a summary of what will happen: amount, recipient, student ID, and asset.
 - [ ] Bulk actions (bulk student import, mass reminder send) show a count and allow the user to cancel before proceeding.

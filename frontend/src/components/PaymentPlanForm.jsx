@@ -4,14 +4,16 @@ import { createPaymentPlan, getPaymentPlan, cancelPaymentPlan } from "../service
 import { useAbortController } from "../hooks/useAbortController";
 import { IconAlertTriangle, IconCheck, IconX } from "./Icons";
 import TimestampDisplay from "./TimestampDisplay";
+import ConfirmDialog from "./ConfirmDialog";
 
 export default function PaymentPlanForm({ student, onClose, onSave }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState("view"); // "view", "create", or "cancel"
+  const [mode, setMode] = useState("view"); // "view" or "create"
   const [plan, setPlan] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   // Create form state
   const [totalAmount, setTotalAmount] = useState("");
@@ -135,22 +137,20 @@ export default function PaymentPlanForm({ student, onClose, onSave }) {
   }
 
   async function handleCancelPlan() {
-    if (!window.confirm(t("paymentPlan.cancelConfirm"))) {
-      return;
-    }
-
     setError("");
     setSuccess("");
     setCreating(true);
 
     try {
       await cancelPaymentPlan(student.studentId);
+      setShowCancelConfirm(false);
       setSuccess(t("paymentPlan.cancelledSuccess"));
       setTimeout(() => {
         loadPaymentPlan();
         if (onSave) onSave();
       }, 1000);
     } catch (err) {
+      setShowCancelConfirm(false);
       setError(err.response?.data?.error || t("paymentPlan.cancelFailed"));
     } finally {
       setCreating(false);
@@ -298,7 +298,7 @@ export default function PaymentPlanForm({ student, onClose, onSave }) {
 
           {plan.status === "active" && (
             <button
-              onClick={() => setMode("cancel")}
+              onClick={() => setShowCancelConfirm(true)}
               disabled={creating}
               className="btn btn-sm btn-danger"
               style={{ width: "100%" }}
@@ -465,29 +465,19 @@ export default function PaymentPlanForm({ student, onClose, onSave }) {
         </form>
       )}
 
-      {mode === "cancel" && plan && (
-        <div>
-          <p style={{ marginBottom: "1rem", color: "var(--text-muted)" }}>
-            {t("paymentPlan.cancelConfirmDetails")}
-          </p>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.75rem" }}>
-            <button
-              onClick={() => setMode("view")}
-              disabled={creating}
-              className="btn btn-ghost"
-            >
-              {t("actions.back")}
-            </button>
-            <button
-              onClick={handleCancelPlan}
-              disabled={creating}
-              className="btn btn-danger"
-              aria-busy={creating}
-            >
-              {creating ? t("paymentPlan.cancelling") : t("paymentPlan.confirmCancel")}
-            </button>
-          </div>
-        </div>
+      {showCancelConfirm && plan && (
+        <ConfirmDialog
+          open={showCancelConfirm}
+          tier="HIGH"
+          title={t("paymentPlan.cancelDialogTitle")}
+          description={t("paymentPlan.cancelDialogDescription", { studentId: student.studentId })}
+          confirmPhrase={t("paymentPlan.cancelConfirmPhrase", { studentId: student.studentId })}
+          confirmLabel={t("paymentPlan.confirmCancel")}
+          cancelLabel={t("actions.cancel")}
+          onConfirm={handleCancelPlan}
+          onCancel={() => setShowCancelConfirm(false)}
+          loading={creating}
+        />
       )}
     </div>
   );

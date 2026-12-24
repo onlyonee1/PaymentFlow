@@ -61,6 +61,7 @@ export default function FeesPage() {
   // Delete state
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleteError, setDeleteError]     = useState(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
 
   // Issue #254 — abort in-flight fee requests when the component unmounts.
   const { signal } = useAbortController();
@@ -158,16 +159,21 @@ export default function FeesPage() {
   }
 
   async function handleConfirmDelete() {
+    if (!pendingDelete) return;
     const { fee } = pendingDelete;
-    setPendingDelete(null);
+    setDeleteLoading(true);
     try {
       await deleteFeeStructure(fee.className);
+      setPendingDelete(null);
       loadFees(pagination.page);
     } catch (err) {
+      setPendingDelete(null);
       setDeleteError(
         getErrorMessage(err.response?.data?.code, err.response?.data?.error) ||
           t("fees.failedToDelete")
       );
+    } finally {
+      setDeleteLoading(false);
     }
   }
 
@@ -453,9 +459,9 @@ export default function FeesPage() {
                           onClick={() => handleDeleteClick(fee)}
                           className="btn btn-sm btn-ghost"
                           style={{ color: "var(--danger, #dc2626)" }}
-                          aria-label={t("fees.deleteForClass", { className: fee.className })}
+                          aria-label={t("fees.deactivateForClass", { className: fee.className })}
                         >
-                          {t("actions.delete")}
+                          {t("fees.deactivate")}
                         </button>
                       </td>
                     </tr>
@@ -481,20 +487,19 @@ export default function FeesPage() {
         </div>
       </div>
 
-      {/* ── Delete confirmation dialog — Issue #108 ──────────────────────── */}
+      {/* ── Destructive-action confirmation — Issue #983 ────────────────── */}
       {pendingDelete && (
         <ConfirmDialog
-          isOpen={Boolean(pendingDelete)}
+          open={Boolean(pendingDelete)}
+          tier="HIGH"
           title={t("fees.deleteTitle")}
-          description={
-            `${t("fees.deleteIntro")} ${pendingDelete.fee.className}.` +
-            ` ${t("fees.deleteCannotUndo")}`
-          }
-          confirmLabel={t("actions.delete")}
-          variant="danger"
-          requireTyping={pendingDelete.fee.className}
+          description={t("fees.deleteDescription", { className: pendingDelete.fee.className })}
+          confirmPhrase={pendingDelete.fee.className}
+          confirmLabel={t("fees.confirmDeactivate")}
+          cancelLabel={t("actions.cancel")}
           onConfirm={handleConfirmDelete}
           onCancel={() => setPendingDelete(null)}
+          loading={deleteLoading}
         />
       )}
     </>
