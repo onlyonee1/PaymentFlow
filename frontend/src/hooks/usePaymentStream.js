@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { openCookieSseStream } from '../utils/sseCookieStream';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 export const DEFAULT_POLL_INTERVAL = 15000;
@@ -10,12 +11,26 @@ export const MAX_RECONNECT_DELAY = 30000;
  *
  * Real-time SSE stream hook for payment status updates (pending → submitted → confirmed).
  *
+ * Issue #863 — authentication contract:
+ *   - The browser stream connects with `fetch` and `credentials: 'include'`,
+ *     so the httpOnly `admin_token` session cookie authenticates the request.
+ *     No token or schoolId is placed in the URL (query-param auth leaks
+ *     credentials into access logs and referrer headers).
+ *   - The school scope comes from the session token claims; the server keeps
+ *     header-based auth for server-side clients.
+ *   - Reconnects resume from the last processed frame: every frame carries an
+ *     `id:` line, and the next connection sends it as `Last-Event-ID` so the
+ *     server replays missed payment events.
+ *   - Auth failures (401/403) stop reconnection and fall back to polling with
+ *     the same cookie credentials, so an expired session degrades instead of
+ *     retrying forever.
+ *
  * Features:
- *   - Subscribes to SSE on mount and unsubscribes on unmount.
+ *   - Subscribes to the stream on mount and unsubscribes on unmount.
  *   - Updates payment rows without requiring a full page refresh.
  *   - Fires a toast notification when a payment transitions to confirmed.
  *   - Handles connection drops with exponential backoff (1s -> 2s -> 4s -> ... -> 30s).
- *   - Falls back to 15s polling when EventSource is unavailable.
+ *   - Falls back to 15s polling when streaming is unavailable.
  *
  * @param {object} options
  * @param {string} [options.schoolId]
@@ -43,10 +58,12 @@ export function usePaymentStream({
   const [toast, setToast] = useState(null);
   const [lastUpdatedPayment, setLastUpdatedPayment] = useState(null);
 
-  const esRef = useRef(null);
+  const streamRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
   const reconnectDelayRef = useRef(INITIAL_RECONNECT_DELAY);
   const pollIntervalRef = useRef(null);
+  const lastEventIdRef = useRef(null);
+  const authFailedRef = useRef(false);
   const onPaymentUpdateRef = useRef(onPaymentUpdate);
   const onConfirmedRef = useRef(onConfirmed);
 
@@ -101,67 +118,79 @@ export function usePaymentStream({
     }
   }, [schoolId, handlePaymentEvent]);
 
+  const startPolling = useCallback(() => {
+    if (pollIntervalRef.current) return;
+    setIsPolling(true);
+    setConnectionStatus('polling');
+    pollFallback();
+    pollIntervalRef.current = setInterval(pollFallback, pollInterval);
+  }, [pollFallback, pollInterval]);
+
   const connect = useCallback(() => {
     if (typeof window === 'undefined' || !enabled) return;
 
     const resolvedSchoolId = schoolId || (typeof localStorage !== 'undefined' ? localStorage.getItem('schoolId') : null);
     if (!resolvedSchoolId) return;
 
-    const EventSourceCtor = typeof window !== 'undefined' ? window.EventSource : undefined;
-
-    if (!EventSourceCtor) {
-      // Fallback to polling every 15 seconds
-      setIsPolling(true);
-      setConnectionStatus('polling');
-      pollFallback();
-      pollIntervalRef.current = setInterval(pollFallback, pollInterval);
+    // Streaming requires fetch with a readable body; otherwise poll.
+    if (typeof fetch !== 'function') {
+      startPolling();
       return;
     }
 
     try {
-      const url = `${API_URL}/payments/stream?schoolId=${encodeURIComponent(resolvedSchoolId)}`;
-      const es = new EventSourceCtor(url, { withCredentials: true });
-      esRef.current = es;
+      // Cookie-authenticated stream: no credentials in the URL (Issue #863).
+      const stream = openCookieSseStream({
+        url: `${API_URL}/payments/stream`,
+        events: ['payment', 'payment.confirmed', 'payment.updated'],
+        lastEventId: lastEventIdRef.current,
+        onOpen: () => {
+          setConnectionStatus('connected');
+          setIsPolling(false);
+          reconnectDelayRef.current = INITIAL_RECONNECT_DELAY;
+        },
+        onEvent: ({ event, id, data }) => {
+          if (id) lastEventIdRef.current = id;
+          let payload = data;
+          try {
+            payload = JSON.parse(data);
+          } catch {
+            /* ignore malformed payload */
+          }
+          handlePaymentEvent(payload);
+        },
+        onError: ({ status }) => {
+          if (streamRef.current) {
+            streamRef.current.close();
+            streamRef.current = null;
+          }
 
-      es.onopen = () => {
-        setConnectionStatus('connected');
-        setIsPolling(false);
-        reconnectDelayRef.current = INITIAL_RECONNECT_DELAY;
-      };
+          // Auth failure handling: an expired/invalid cookie session must not
+          // trigger an endless reconnect loop — degrade to cookie-based polling.
+          if (status === 401 || status === 403) {
+            authFailedRef.current = true;
+            setConnectionStatus('disconnected');
+            startPolling();
+            return;
+          }
 
-      const onMessage = (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          handlePaymentEvent(data);
-        } catch {
-          /* ignore malformed payload */
-        }
-      };
-
-      es.addEventListener('payment', onMessage);
-      es.addEventListener('payment.confirmed', onMessage);
-      es.addEventListener('payment.updated', onMessage);
-      es.onmessage = onMessage;
-
-      es.onerror = () => {
-        setConnectionStatus('reconnecting');
-        if (esRef.current) {
-          esRef.current.close();
-          esRef.current = null;
-        }
-
-        const nextDelay = reconnectDelayRef.current;
-        reconnectDelayRef.current = Math.min(nextDelay * 2, MAX_RECONNECT_DELAY);
-        reconnectTimeoutRef.current = setTimeout(connect, nextDelay);
-      };
+          setConnectionStatus('reconnecting');
+          const nextDelay = reconnectDelayRef.current;
+          reconnectDelayRef.current = Math.min(nextDelay * 2, MAX_RECONNECT_DELAY);
+          reconnectTimeoutRef.current = setTimeout(connect, nextDelay);
+        },
+      });
+      streamRef.current = stream;
+      setConnectionStatus('reconnecting');
     } catch {
-      setIsPolling(true);
-      setConnectionStatus('polling');
-      pollIntervalRef.current = setInterval(pollFallback, pollInterval);
+      startPolling();
     }
-  }, [enabled, schoolId, pollInterval, pollFallback, handlePaymentEvent]);
+  }, [enabled, schoolId, handlePaymentEvent, startPolling]);
 
   useEffect(() => {
+    authFailedRef.current = false;
+    lastEventIdRef.current = null;
+
     if (!enabled) {
       setConnectionStatus('disconnected');
       return;
@@ -170,15 +199,16 @@ export function usePaymentStream({
     connect();
 
     return () => {
-      if (esRef.current) {
-        esRef.current.close();
-        esRef.current = null;
+      if (streamRef.current) {
+        streamRef.current.close();
+        streamRef.current = null;
       }
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
       }
       if (pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
       }
     };
   }, [enabled, connect]);

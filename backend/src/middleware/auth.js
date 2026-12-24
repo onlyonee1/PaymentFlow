@@ -262,10 +262,22 @@ function requireSchoolAuth(allowedRoles = []) {
       }
 
       // Token schoolId must match the requested school.
-      // Accept schoolId from X-School-ID header, URL param, or route param.
-      // URL param support enables EventSource (which cannot send custom headers).
-      const requestedSchoolId = req.headers['x-school-id'] || req.query?.schoolId || req.params?.schoolId;
-      if (requestedSchoolId && decoded.schoolId !== requestedSchoolId) {
+      // Scope comes from the X-School-ID header or a route param — never from
+      // a query parameter. Query-param scoping was removed for the SSE payment
+      // stream (Issue #863): tokens in URLs leak into access logs, referrer
+      // headers and proxy logs. Browser stream clients authenticate with the
+      // httpOnly `admin_token` cookie and send the school scope implicitly via
+      // the token claims; server-side clients keep the header scheme.
+      const requestedSchoolId = req.headers['x-school-id'] || req.params?.schoolId;
+
+      // A query-parameter schoolId no longer authenticates anything. When one
+      // is present and disagrees with the token's scope, reject it rather than
+      // silently ignoring a tenant-scoping attempt.
+      const querySchoolId = req.query?.schoolId;
+      const scopeMismatch =
+        (requestedSchoolId && decoded.schoolId !== requestedSchoolId) ||
+        (querySchoolId && decoded.schoolId !== querySchoolId);
+      if (scopeMismatch) {
         return res.status(403).json({
           error: 'Forbidden. Token schoolId does not match the requested school.',
           code: 'TENANT_MISMATCH',

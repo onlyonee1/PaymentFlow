@@ -519,12 +519,23 @@ function streamPaymentEvents(req, res) {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'private, no-store, no-transform');
   res.setHeader('Connection', 'keep-alive');
+  // Disable proxy buffering so streamed payment frames (including the replay
+  // burst sent right after a reconnect) reach the client immediately.
+  res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
+  // Issue #863 — resume support: a reconnecting browser client sends the id of
+  // the last frame it processed as the `Last-Event-ID` request header. The
+  // stream service replays every buffered frame with a greater id before
+  // delivering live traffic, so a dropped connection no longer skips payments.
+  const rawLastEventId = req.headers['last-event-id'];
+  const lastEventId = Number.parseInt(Array.isArray(rawLastEventId) ? rawLastEventId[0] : rawLastEventId, 10);
+
   // addClient owns the per-connection heartbeat, enforces the per-school
-  // connection cap, and — when Redis is already degraded — immediately sends
-  // an sse.degraded event to this client (Issue #1054).
-  if (!addClient(schoolId, res)) {
+  // connection cap, replays missed frames past `lastEventId`, and — when Redis
+  // is already degraded — immediately sends an sse.degraded event to this
+  // client (Issue #1054).
+  if (!addClient(schoolId, res, Number.isFinite(lastEventId) ? lastEventId : null)) {
     res.write('event: error\ndata: {"error":"too_many_connections"}\n\n');
     res.end();
     return;

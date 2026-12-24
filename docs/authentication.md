@@ -380,10 +380,26 @@ Authorization: Bearer <school-token>
 X-School-ID: SCH-GREEN-OAK
 ```
 
-For EventSource (SSE) connections, which cannot send custom headers, pass the school ID as a query parameter instead:
+For the SSE payment stream (`GET /api/payments/stream`, `GET /api/payments/events`), browser clients authenticate with the **httpOnly `admin_token` session cookie** — the same cookie used by every other browser API call. The stream URL carries **no** credentials:
 
 ```
-GET /api/sse/payments?schoolId=SCH-GREEN-OAK&token=<access-token>
+GET /api/payments/stream
+Cookie: admin_token=<httpOnly session cookie>
+Accept: text/event-stream
+Last-Event-ID: 42        # optional, on reconnect
+```
+
+The browser client (`frontend/src/utils/sseCookieStream.js`) opens the stream with `fetch` + `credentials: "include"`, because `EventSource` cannot send request headers. Query-parameter authentication was removed for browser clients in Issue #863: tokens or school scopes in URLs leak into access logs, referrer headers and proxy logs. School scope comes from the session token claims, and a query `schoolId` that disagrees with the token's scope is rejected with `TENANT_MISMATCH`.
+
+Every streamed frame carries an `id:` line. On reconnect the client sends the last processed id as `Last-Event-ID`, and the server replays the buffered frames it missed before live traffic resumes, so a dropped connection never skips a payment event. Authentication failures (`401`/`403`) stop the reconnect loop and degrade the dashboard to cookie-authenticated polling.
+
+Server-side clients keep the header scheme:
+
+```
+GET /api/payments/stream
+Authorization: Bearer <school-token>
+X-School-ID: SCH-GREEN-OAK
+Accept: text/event-stream
 ```
 
 ---

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { openCookieSseStream } from '../utils/sseCookieStream';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
 
@@ -18,6 +19,11 @@ const MAX_RETRIES = 5;
  *                                      consecutive failures with no successful open.
  *   - `onEvent`           (function) — optional per-event callback, receives (type, data).
  *
+ * Issue #863 — the stream is opened with the cookie-authenticated fetch client
+ * (`frontend/src/utils/sseCookieStream.js`): the httpOnly session cookie
+ * authenticates the request, the URL carries no query parameters, and a
+ * reconnect sends `Last-Event-ID` so missed frames are replayed by the server.
+ *
  * The hook handles:
  *   - Automatic reconnect with exponential back-off (1 s → 2 s → … → 30 s cap).
  *   - After MAX_RETRIES the connection is abandoned and status becomes 'failed'.
@@ -34,10 +40,11 @@ const MAX_RETRIES = 5;
 export function usePaymentEvents({ enabled = true, onEvent } = {}) {
   const [degraded, setDegraded] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState('connected');
-  const esRef = useRef(null);
+  const streamRef = useRef(null);
   const retryRef = useRef(null);
   const retryDelayRef = useRef(1000);
   const retryCountRef = useRef(0);
+  const lastEventIdRef = useRef(null);
   const onEventRef = useRef(onEvent);
 
   // Keep the callback ref current without re-connecting the stream.
@@ -47,65 +54,48 @@ export function usePaymentEvents({ enabled = true, onEvent } = {}) {
 
   const connect = useCallback(() => {
     if (typeof window === 'undefined') return;
-
-    // jsdom and some embedded browsers do not implement EventSource. Rather
-    // than crashing the host page, treat the stream as unavailable and let the
-    // pending-payment poller / manual refresh paths keep the UI correct.
-    const EventSourceCtor = typeof window.EventSource === 'function' ? window.EventSource : null;
-    if (!EventSourceCtor) {
-      setConnectionStatus('unavailable');
-      return;
-    }
+    if (typeof fetch !== 'function') return;
 
     const schoolId = localStorage.getItem('schoolId');
     if (!schoolId) return;
 
-    const url = `${API_URL}/payments/events?schoolId=${encodeURIComponent(schoolId)}`;
-    const es = new EventSourceCtor(url, { withCredentials: true });
-    esRef.current = es;
+    const stream = openCookieSseStream({
+      url: `${API_URL}/payments/events`,
+      events: ['payment', 'dispute.created', 'dispute.updated', 'sse.degraded', 'sse.recovered'],
+      lastEventId: lastEventIdRef.current,
+      onOpen: () => {
+        retryDelayRef.current = 1000;
+        retryCountRef.current = 0;
+        setConnectionStatus('connected');
+      },
+      onEvent: ({ event, id, data }) => {
+        if (id) lastEventIdRef.current = id;
+        if (event === 'sse.degraded') {
+          setDegraded(true);
+          return;
+        }
+        if (event === 'sse.recovered') {
+          setDegraded(false);
+          return;
+        }
+        let payload = data;
+        try {
+          payload = JSON.parse(data);
+        } catch { /* malformed — ignore */ }
+        onEventRef.current?.(event, payload);
+      },
+      onError: ({ status }) => {
+        if (streamRef.current) {
+          streamRef.current.close();
+          streamRef.current = null;
+        }
 
-    // ── System events (Issue #1054) ──────────────────────────────────────────
-
-    es.addEventListener('sse.degraded', () => {
-      setDegraded(true);
-    });
-
-    es.addEventListener('sse.recovered', () => {
-      setDegraded(false);
-    });
-
-    // ── Domain events ────────────────────────────────────────────────────────
-
-    es.addEventListener('payment', (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        onEventRef.current?.('payment', data);
-      } catch { /* malformed — ignore */ }
-    });
-
-    es.addEventListener('dispute.created', (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        onEventRef.current?.('dispute.created', data);
-      } catch { /* malformed — ignore */ }
-    });
-
-    es.addEventListener('dispute.updated', (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        onEventRef.current?.('dispute.updated', data);
-      } catch { /* malformed — ignore */ }
-    });
-
-    // ── Connection lifecycle ──────────────────────────────────────────────────
-
-    es.addEventListener('error', () => {
-      // EventSource handles its own reconnect for transient drops (readyState
-      // goes to CONNECTING). We only schedule a manual retry when the browser
-      // gives up (readyState === EventSource.CLOSED).
-      if (es.readyState === EventSourceCtor.CLOSED) {
-        esRef.current = null;
-        es.close();
+        // Auth failures (401/403) are terminal for this session: stop retrying
+        // and let the caller surface the signed-out state.
+        if (status === 401 || status === 403) {
+          setConnectionStatus('failed');
+          return;
+        }
 
         retryCountRef.current += 1;
 
@@ -119,16 +109,10 @@ export function usePaymentEvents({ enabled = true, onEvent } = {}) {
         const delay = retryDelayRef.current;
         retryDelayRef.current = Math.min(delay * 2, 30000);
         retryRef.current = setTimeout(connect, delay);
-      }
+      },
     });
-
-    // Reset back-off counters on a successful open.
-    es.addEventListener('open', () => {
-      retryDelayRef.current = 1000;
-      retryCountRef.current = 0;
-      setConnectionStatus('connected');
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    streamRef.current = stream;
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
@@ -137,9 +121,9 @@ export function usePaymentEvents({ enabled = true, onEvent } = {}) {
 
     return () => {
       clearTimeout(retryRef.current);
-      if (esRef.current) {
-        esRef.current.close();
-        esRef.current = null;
+      if (streamRef.current) {
+        streamRef.current.close();
+        streamRef.current = null;
       }
     };
   }, [enabled, connect]);

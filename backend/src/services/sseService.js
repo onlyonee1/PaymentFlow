@@ -32,6 +32,51 @@ const { getRedisConnectionOptions } = require('../config/redisClient');
 // Map of schoolId -> Set of SSE response objects (process-local)
 const clients = new Map();
 
+// ── Event identity and resume replay (Issue #863) ────────────────────────────
+// Every emitted frame carries an `id:` line so browser clients can resume after
+// a drop. Each school has a monotonically increasing sequence, and the most
+// recent frames per school are buffered so a reconnect presenting
+// `Last-Event-ID: <id>` receives the frames it missed before live traffic.
+
+const schoolSequences = new Map();
+const schoolEventLogs = new Map();
+
+// Upper bound on buffered frames per school (bounded memory; oldest dropped).
+const MAX_BUFFERED_EVENTS =
+  parseInt(process.env.SSE_MAX_BUFFERED_EVENTS, 10) || 200;
+
+function nextEventId(schoolId) {
+  const current = schoolSequences.get(schoolId) || 0;
+  const next = current + 1;
+  schoolSequences.set(schoolId, next);
+  return next;
+}
+
+function bufferEvent(schoolId, id, event, data) {
+  let log = schoolEventLogs.get(schoolId);
+  if (!log) {
+    log = [];
+    schoolEventLogs.set(schoolId, log);
+  }
+  log.push({ id, event, data });
+  if (log.length > MAX_BUFFERED_EVENTS) {
+    log.splice(0, log.length - MAX_BUFFERED_EVENTS);
+  }
+}
+
+function eventsAfter(schoolId, lastEventId) {
+  const log = schoolEventLogs.get(schoolId);
+  if (!log || lastEventId === null || lastEventId === undefined) return [];
+  return log.filter((frame) => frame.id > lastEventId);
+}
+
+/** Serialises one frame in wire order: event, id, then data. */
+function framePayload(event, id, data) {
+  const idLine = id === undefined || id === null ? '' : `id: ${id}\n`;
+  return `event: ${event}\n${idLine}data: ${JSON.stringify(data)}\n\n`;
+}
+
+
 const CHANNEL_PREFIX = 'sse:';
 const HEARTBEAT_MS = parseInt(process.env.SSE_HEARTBEAT_MS, 10) || 15000;
 const MAX_CONNECTIONS_PER_SCHOOL =
@@ -63,7 +108,7 @@ let _publisherHealthy = !redisEnabled; // true in single-process mode
  * these through Redis pub/sub (the whole point is that Redis may be down).
  */
 function _broadcastSystemEvent(event, data) {
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const payload = framePayload(event, null, data);
   for (const set of clients.values()) {
     for (const res of set) {
       try {
@@ -127,8 +172,8 @@ if (redisEnabled) {
     if (!channel.startsWith(CHANNEL_PREFIX)) return;
     const schoolId = channel.slice(CHANNEL_PREFIX.length);
     try {
-      const { event, data } = JSON.parse(message);
-      fanout(schoolId, event, data);
+      const { event, data, id } = JSON.parse(message);
+      fanout(schoolId, event, data, id);
     } catch (err) {
       logger.error('Failed to handle SSE pub/sub message', { error: err.message, channel });
     }
@@ -168,10 +213,18 @@ function unsubscribeSchool(schoolId) {
  * exhaustion. Starts a per-connection heartbeat so idle proxies don't drop
  * the connection.
  *
+ * Issue #863 — resume: when `lastEventId` is provided (the `Last-Event-ID`
+ * request header of a reconnecting client), every buffered frame with a
+ * greater id is written to this connection before live traffic, so a dropped
+ * connection does not skip payment events.
+ *
+ * @param {string} schoolId
+ * @param {object} res
+ * @param {number|null} [lastEventId=null]
  * @returns {boolean} false if the per-school connection cap is reached and the
  *                    caller should reject the connection.
  */
-function addClient(schoolId, res) {
+function addClient(schoolId, res, lastEventId = null) {
   let set = clients.get(schoolId);
 
   if (set && set.size >= MAX_CONNECTIONS_PER_SCHOOL) {
@@ -188,6 +241,17 @@ function addClient(schoolId, res) {
     subscribeSchool(schoolId);
   }
   set.add(res);
+
+  // Replay the frames this client missed while disconnected. Buffering happens
+  // on emit(), so ordering here is strictly increasing by event id.
+  for (const missed of eventsAfter(schoolId, lastEventId)) {
+    try {
+      res.write(framePayload(missed.event, missed.id, missed.data));
+    } catch {
+      removeClient(schoolId, res);
+      return false;
+    }
+  }
 
   // Issue #1054: If Redis is already degraded when this client connects, send
   // an immediate degraded signal so the client doesn't silently miss events
@@ -256,10 +320,10 @@ function removeClient(schoolId, res) {
  * Invoked directly in single-process mode, and by the Redis subscriber
  * callback when running multi-replica.
  */
-function fanout(schoolId, event, data) {
+function fanout(schoolId, event, data, id) {
   const set = clients.get(schoolId);
   if (!set || set.size === 0) return;
-  const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const payload = framePayload(event, id, data);
   logger.debug('SSE event fanned out', {
     schoolId,
     event,
@@ -278,6 +342,10 @@ function fanout(schoolId, event, data) {
 /**
  * Emit an event to all SSE clients for a school, across every replica.
  *
+ * Each emission allocates the school's next event id, includes it as the
+ * frame's `id:` line, and buffers the frame so reconnecting clients that send
+ * `Last-Event-ID` receive anything they missed (Issue #863).
+ *
  * With Redis enabled the event is published and every replica (including this
  * one) fans out via its subscriber — so we must NOT also fan out locally here,
  * or this replica would deliver twice.
@@ -292,9 +360,12 @@ function emit(schoolId, event, data, correlationId) {
     ? { ...data, correlationId }
     : data;
 
+  const id = nextEventId(schoolId);
+  bufferEvent(schoolId, id, event, enrichedData);
+
   if (publisher) {
     publisher
-      .publish(`${CHANNEL_PREFIX}${schoolId}`, JSON.stringify({ event, data: enrichedData }))
+      .publish(`${CHANNEL_PREFIX}${schoolId}`, JSON.stringify({ event, data: enrichedData, id }))
       .catch((err) => {
         // Best-effort fallback so a transient publish failure still reaches
         // clients on this replica.
@@ -306,11 +377,11 @@ function emit(schoolId, event, data, correlationId) {
         // Issue #1054: signal all locally-connected clients that cross-replica
         // delivery is degraded so they can surface a visible warning.
         _onPublisherDown(err.message);
-        fanout(schoolId, event, enrichedData);
+        fanout(schoolId, event, enrichedData, id);
       });
     return;
   }
-  fanout(schoolId, event, enrichedData);
+  fanout(schoolId, event, enrichedData, id);
 }
 
 /**
@@ -367,7 +438,14 @@ module.exports = {
   closeAll,
   isRedisHealthy,
   MAX_CONNECTIONS_PER_SCHOOL,
-  // Exposed for testing
+  MAX_BUFFERED_EVENTS,
+  // Exposed for testing (Issue #863 resume coverage)
   _fanout: fanout,
   _broadcastSystemEvent,
+  _lastEventId: (schoolId) => schoolSequences.get(schoolId) || 0,
+  _bufferedEventIds: (schoolId) => (schoolEventLogs.get(schoolId) || []).map((f) => f.id),
+  _resetForTesting: () => {
+    schoolSequences.clear();
+    schoolEventLogs.clear();
+  },
 };
