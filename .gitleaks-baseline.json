@@ -1,0 +1,4 @@
+{
+  "_comment": "Committed gitleaks baseline — reviewed entries that are known-safe historical findings. Each entry requires an expiry date. Expired entries re-alert automatically (enforced by tests/gitleaks-baseline.test.js). To add an entry: run gitleaks detect, review the finding, confirm it is safe, then add it here with an expiry no more than 180 days out. See docs/security.md for the rotation runbook.",
+  "entries": []
+}

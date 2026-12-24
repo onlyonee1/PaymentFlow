@@ -49,6 +49,8 @@ Errors should never leave the user stuck or force them to restart a flow from sc
 
 ## 4. Accessibility
 
+> **Standard:** WCAG 2.1 Level AA — see [docs/accessibility-testing.md](accessibility-testing.md) for the target, test scripts, and triage workflow.
+
 All users, including those relying on assistive technology, must be able to complete financial flows independently.
 
 - [ ] Every interactive element (button, input, link, toggle) has an accessible label — either visible text, `aria-label`, or `aria-labelledby`. Labels are verified with a screen reader or automated tool (e.g., axe, Lighthouse).

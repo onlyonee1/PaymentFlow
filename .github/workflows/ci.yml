@@ -20,6 +20,14 @@ jobs:
           node-version-file: '.nvmrc'
       - name: Detect major-version mismatches
         run: node scripts/check-version-drift.js
+      - name: Assert Node version matches .nvmrc
+        run: |
+          node scripts/check-node-version.js || {
+            echo ""
+            echo "::error::Node version drift detected. See above for remediation instructions."
+            echo "To fix: update .nvmrc, backend/Dockerfile, frontend/Dockerfile atomically in one PR."
+            exit 1
+          }
 
   audit:
     name: Dependency security audit
@@ -78,11 +86,26 @@ jobs:
         with:
           fetch-depth: 0
       - name: Run gitleaks
+        id: gitleaks
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           config-path: .gitleaks.toml
+          args: --baseline-path .gitleaks-baseline.json
+      - name: Remediation hint
+        if: failure() && steps.gitleaks.conclusion == 'failure'
+        run: |
+          echo ""
+          echo "::error::Gitleaks detected a secret that is not in the reviewed baseline."
+          echo ""
+          echo "To resolve:"
+          echo "  1. If this is a false positive, follow the baseline-exception process:"
+          echo "       docs/security.md — 'Adding a gitleaks baseline exception' section."
+          echo "  2. If this is a real secret, rotate it immediately:"
+          echo "       docs/security.md — 'Credential rotation' section."
+          echo ""
+          echo "Do NOT merge this branch until the finding is resolved."
 
   migrations:
     name: Validate migration numbering
