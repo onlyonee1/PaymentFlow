@@ -1,5 +1,7 @@
 'use strict';
 
+const { persistencePolicy } = require('./rateLimitPersistence');
+
 const NodeCache = require('node-cache');
 const logger = require('../utils/logger').child('RateLimiter');
 const { getRedisClient } = require('../config/redisClient');
@@ -130,6 +132,7 @@ async function _redisBucketCount(redis, redisKeyPrefix, clientKey, bucket, ttlSe
  * @returns {*} Result produced by rl.
  */
 function rl(windowMs, max, message = RL_MSG, opts = {}) {
+  const policy = persistencePolicy();
   const memoryStore = _createFallbackStore(windowMs);
   const keyGenerator = opts.keyGenerator || ((req) => req.ip);
   const ttlSec = Math.ceil((windowMs * 2) / 1000) + 1;
@@ -142,7 +145,7 @@ function rl(windowMs, max, message = RL_MSG, opts = {}) {
 
     let currentCount;
     let previousCount;
-    if (redis && redis.status !== 'end') {
+    if (redis && (!redis.status || redis.status === 'ready')) {
       try {
         ({ currentCount, previousCount } = await _redisBucketCount(
           redis,
@@ -151,12 +154,13 @@ function rl(windowMs, max, message = RL_MSG, opts = {}) {
           bucket,
           ttlSec
         ));
-      } catch (err) {
-        logger.warn('Redis op failed, using in-memory fallback', { error: err.message });
-        currentCount = _inMemoryBucketCount(memoryStore, clientKey, bucket);
-        previousCount = _inMemoryPreviousCount(memoryStore, clientKey, bucket);
+      } catch {
+        currentCount = undefined;
       }
-    } else {
+    }
+    const available = Number.isFinite(currentCount) && Number.isFinite(previousCount);
+    if (policy(req, res, available, opts.routeClass)) return;
+    if (!available) {
       currentCount = _inMemoryBucketCount(memoryStore, clientKey, bucket);
       previousCount = _inMemoryPreviousCount(memoryStore, clientKey, bucket);
     }

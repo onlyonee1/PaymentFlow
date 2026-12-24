@@ -78,3 +78,11 @@ groups:
             5 s threshold. A failover at this lag would lose writes not yet
             replicated to the replica. Investigate network latency between
             primary and replica, or disk I/O contention on the primary.
+
+      - alert: RateLimitPersistenceDegraded
+        expr: sum by (route_class, mode) (increase(rate_limit_degraded_requests_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Shared rate limiting unavailable for {{ $labels.route_class }} ({{ $labels.mode }})"
+          description: "Check Redis connectivity and the configured outage mode."

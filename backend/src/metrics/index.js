@@ -666,7 +666,15 @@ function recordCacheOutage(cacheName = 'default') {
   cacheOutagesTotal.inc({ cache: cacheName });
 }
 
+const rateLimitDegraded = new client.Counter({
+  name: 'rate_limit_degraded_requests_total',
+  help: 'Requests handled without shared rate limit counters',
+  labelNames: ['route_class', 'mode'],
+  registers: [registry],
+});
+
 module.exports = {
+  rateLimitDegraded,
   registry,
   mongoConnectionState,
   mongoConnectionErrorsTotal,

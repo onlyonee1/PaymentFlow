@@ -11,6 +11,8 @@
 
 'use strict';
 
+const { persistencePolicy } = require('./rateLimitPersistence');
+
 const { logger } = require('../utils/logger');
 const { getRedisClient, resetRedisClient } = require('../config/redisClient');
 
@@ -318,6 +320,7 @@ function createConcurrentRequestMiddleware(options = {}) {
     // ── Rate Limiter Middleware ───────────────────────────────────────────────
     rateLimiter: (getKey) => {
       // In-memory fallback store (used when Redis is unavailable).
+      const policy = persistencePolicy();
       const memoryStore = new Map();
       const windowMs = options.rateLimit?.windowMs || 60000;
       const maxRequests = options.rateLimit?.maxRequests || 100;
@@ -329,7 +332,7 @@ function createConcurrentRequestMiddleware(options = {}) {
         const redis = getRedisClient();
 
         let count;
-        if (redis && redis.status !== 'end') {
+        if (redis && (!redis.status || redis.status === 'ready')) {
           try {
             // Atomic increment + expiry using a Redis pipeline.
             // Key format: "rl:<clientKey>:<window-bucket>" where the bucket
@@ -337,17 +340,19 @@ function createConcurrentRequestMiddleware(options = {}) {
             const bucket = Math.floor(now / windowMs) * windowMs;
             const redisKey = `${key}:${bucket}`;
             const ttlSec = Math.ceil(windowMs / 1000) + 1;
-            const [[, cnt]] = await redis
+            const [[incrementError, cnt], [expiryError] = []] = await redis
               .pipeline()
               .incr(redisKey)
               .expire(redisKey, ttlSec)
               .exec();
-            count = cnt;
-          } catch (err) {
-            logger.warn('[RateLimiter] Redis op failed, using in-memory fallback', { error: err.message });
-            count = _inMemoryIncrement(memoryStore, key, now, windowStart);
+            if (!incrementError && !expiryError) count = cnt;
+          } catch {
+            count = undefined;
           }
-        } else {
+        }
+        const available = Number.isFinite(count);
+        if (policy(req, res, available)) return;
+        if (!available) {
           count = _inMemoryIncrement(memoryStore, key, now, windowStart);
         }
 

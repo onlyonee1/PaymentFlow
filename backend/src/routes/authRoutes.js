@@ -16,7 +16,8 @@ const router = express.Router();
 const loginLimiter = rl(
   15 * 60 * 1000,
   10,
-  { error: 'Too many login attempts, please try again later.', code: 'RATE_LIMIT_EXCEEDED' }
+  { error: 'Too many login attempts, please try again later.', code: 'RATE_LIMIT_EXCEEDED' },
+  { routeClass: 'auth' }
 );
 
 /**

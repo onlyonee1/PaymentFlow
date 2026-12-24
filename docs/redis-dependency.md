@@ -185,3 +185,18 @@ so on-call engineers know what degrades during a Redis outage.
 - Real-time SSE notifications may be missed if the client is connected to a
   different replica.
 - Report generation is temporarily unavailable (returns HTTP 503).
+
+### Rate limiting during an outage
+
+Set RATE_LIMIT_AUTH_MODE and RATE_LIMIT_READ_MODE independently to
+`open` (default for backward compatibility) or `closed`. Use `closed` for
+authentication in production. The global limiter treats /api/auth and its
+subpaths as auth. Other traffic, including read-heavy endpoints, uses the
+read policy. Login also applies its own auth limiter.
+
+Open mode retains per-process limits, so effective capacity scales with
+replica count. Closed mode returns HTTP 503 with Retry-After of five seconds.
+X-RateLimit-Persistence reports memory or unavailable during degradation.
+Each limiter warns on transition and counts affected requests in
+rate_limit_degraded_requests_total by route_class and mode. Restore Redis
+connectivity to resume shared enforcement on the next successful operation.

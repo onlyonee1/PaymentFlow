@@ -48,7 +48,7 @@ jobs:
         run: docker build -t paymentflow/backend:scan ./backend
 
       - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: paymentflow/backend:scan
           format: 'sarif'
@@ -94,7 +94,7 @@ jobs:
             ./frontend
 
       - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
         with:
           image-ref: paymentflow/frontend:scan
           format: 'sarif'
