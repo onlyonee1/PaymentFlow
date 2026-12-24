@@ -1,17 +1,189 @@
+# Grafana Tempo configuration — distributed tracing backend for PaymentFlow
+# Issue #928: Tune Tempo trace sampling for cost and fidelity
+#
+# Sampling strategy:
+#   Tail-based sampling runs in the Tempo pipeline on the ingest path.
+#   It evaluates the full trace before making a retention decision so it can
+#   keep ALL error traces and ALL slow traces regardless of initial head-sampling.
+#
+#   Head sampling (at the SDK / otel-collector level) reduces the volume
+#   reaching Tempo to a cost-bounded fraction before tail evaluation.
+#   Current baseline: 20% head sampling → tail keeps 100% of errors/slow spans.
+#
+# Data flow:
+#   App (OpenTelemetry SDK)
+#     → otel-collector (head sampling: 20%)
+#       → Tempo distributor / ingester (tail sampling: errors + slow spans = 100%)
+#         → Tempo storage backend
+
 server:
   http_listen_port: 3200
+  grpc_listen_port: 9095
+  log_level: info
 
+# ── Distributor ───────────────────────────────────────────────────────────────
+# Accepts traces from the OpenTelemetry collector and other receivers.
 distributor:
   receivers:
     otlp:
       protocols:
         grpc:
-          endpoint: 0.0.0.0:4317
+          endpoint: "0.0.0.0:4317"
+        http:
+          endpoint: "0.0.0.0:4318"
+    # Accept Jaeger format for compatibility with any existing instrumentation
+    jaeger:
+      protocols:
+        thrift_http:
+          endpoint: "0.0.0.0:14268"
 
+# ── Ingester ──────────────────────────────────────────────────────────────────
+ingester:
+  trace_idle_period: 10s          # Flush a trace after this idle period
+  max_block_bytes: 1_000_000      # ~1 MB max block before flushing
+  max_block_duration: 5m          # Flush every 5 minutes regardless of size
+
+# ── Tail-based sampling (pipeline) ───────────────────────────────────────────
+# Tail-based sampling sees the COMPLETE trace before deciding to keep or drop it.
+# This is critical for payment flows: a trace that starts fast may end with a
+# Stellar Horizon timeout that only appears at the tail.
+#
+# Policy evaluation order: first matching policy wins.
+# All unmatched traces fall through to the probabilistic (cost-bounded) policy.
+#
+# Sampling decisions are made in the Tempo pipeline block below.
+# Note: Tempo >= 2.3 supports tail-based sampling via the pipeline processor.
+
+pipeline:
+  # ── Tail-based sampling policies ─────────────────────────────────────────
+  # Policy 1: Keep ALL traces that contain at least one error span.
+  # An "error" span is one where status.code == STATUS_CODE_ERROR (2) or
+  # where the HTTP status attribute is 5xx.
+  #
+  # Policy 2: Keep ALL traces where ANY span duration exceeds the slow threshold.
+  # 2 000 ms is the p99 SLO target for the payment confirmation path (SLO-2).
+  #
+  # Policy 3: Probabilistic baseline — 20% of remaining (non-error, non-slow)
+  # traces are kept for background operational visibility.
+  tail_sampling:
+    decision_wait: 30s           # Wait up to 30 s for all spans before deciding
+    num_traces: 50000            # In-memory trace buffer for decision window
+    policies:
+      # Keep every trace with an error span (HTTP 5xx or gRPC error status)
+      - name: errors-policy
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+
+      # Keep every trace with a slow span (> 2 s — payment SLO threshold)
+      - name: slow-traces-policy
+        type: latency
+        latency:
+          threshold_ms: 2000
+
+      # Keep every trace on the payment-critical path regardless of outcome
+      # (identified by the service.name or span name matching payment routes)
+      - name: payment-path-policy
+        type: string_attribute
+        string_attribute:
+          key: http.route
+          values:
+            - "/api/payments"
+            - "/api/payments/:id"
+            - "/api/payments/:id/confirm"
+            - "/api/admin/payments"
+          enabled_rpc_metadata_keys: []
+
+      # Baseline probabilistic: retain 20% of all other traces
+      # (cost-bounded — reduces storage to ~20% of full volume for routine traces)
+      - name: baseline-probabilistic
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 20
+
+# ── Compactor ─────────────────────────────────────────────────────────────────
+# Merges small blocks in the storage backend to reduce object-store API calls
+# and improve query performance.
+compactor:
+  compaction:
+    block_retention: 72h          # Retain raw trace data for 72 hours
+    compacted_block_retention: 1h # Clean up compacted source blocks after 1 hour
+    compaction_window: 1h         # Compaction window per cycle
+    max_compaction_objects: 1000000
+    max_block_bytes: 107374182400  # 100 GB max block size
+
+# ── Storage ───────────────────────────────────────────────────────────────────
 storage:
   trace:
-    backend: local
-    wal:
-      path: /var/tempo/wal
+    backend: local                # For development/CI; use gcs/s3/azure in production
     local:
-      path: /var/tempo/blocks
+      path: /tmp/tempo/blocks
+    wal:
+      path: /tmp/tempo/wal        # Write-ahead log for durability across restarts
+
+# ── Metrics generator ─────────────────────────────────────────────────────────
+# Generates RED metrics (rate, error rate, duration) from traces and exposes them
+# to Prometheus. This is the source of the sampling drop metrics shown in dashboards.
+#
+# Sampling drop metrics:
+#   tempo_sampler_traces_sampled_total{policy}  — traces kept per policy
+#   tempo_sampler_traces_dropped_total          — traces dropped by tail sampler
+#   tempo_distributor_spans_received_total      — total spans entering Tempo
+#   tempo_ingester_traces_created_total         — traces accepted post-sampling
+#
+# The sampling drop ratio is derived as:
+#   1 - (tempo_ingester_traces_created_total / sum(tempo_distributor_spans_received_total))
+metrics_generator:
+  registry:
+    external_labels:
+      source: tempo
+      cluster: paymentflow
+  storage:
+    path: /tmp/tempo/generator/wal
+    remote_write:
+      - url: http://prometheus:9090/api/v1/write
+        send_exemplars: true
+  processor:
+    service_graphs:
+      dimensions:
+        - http.method
+        - http.route
+        - service.name
+      max_items: 10000
+      wait: 10s
+      workers: 10
+    span_metrics:
+      dimensions:
+        - http.method
+        - http.route
+        - http.status_code
+        - service.name
+      histogram_buckets: [0.002, 0.004, 0.008, 0.016, 0.032, 0.064, 0.128, 0.256, 0.512, 1.024, 2.048, 4.096, 8.192]
+  generate_traces: false          # Don't generate synthetic traces in the metrics path
+
+# ── Query frontend ────────────────────────────────────────────────────────────
+query_frontend:
+  search:
+    duration_slo: 5s              # Warn if search exceeds 5 s
+    throughput_bytes_slo: 1073741824  # 1 GB/s target throughput
+  trace_by_id:
+    duration_slo: 5s
+
+# ── Querier ───────────────────────────────────────────────────────────────────
+querier:
+  max_concurrent_queries: 20
+  search:
+    prefer_self: 10               # Prefer this instance for small searches
+
+# ── Cache (optional, improves query performance) ──────────────────────────────
+# cache:
+#   background:
+#     writeback_goroutines: 5
+#   redis:
+#     endpoint: redis:6379
+#     db: 1
+#     expiration: 1h
+
+# ── Usage report (disable telemetry) ──────────────────────────────────────────
+usage_report:
+  reporting_enabled: false

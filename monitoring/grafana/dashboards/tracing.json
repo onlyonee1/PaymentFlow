@@ -1,0 +1,155 @@
+{
+  "uid": "stellaredupay-tracing",
+  "title": "PaymentFlow — Distributed Tracing & Sampling",
+  "tags": ["tracing", "tempo", "sampling"],
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    {
+      "title": "Distributed Tracing Docs",
+      "url": "https://github.com/onlyonee1/PaymentFlow/blob/main/docs/distributed-tracing.md",
+      "type": "link",
+      "icon": "doc"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Sampling Overview",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 },
+      "collapsed": false
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Sampling Drop Ratio",
+      "description": "Fraction of traces dropped by tail sampling. High values mean fewer traces retained. See docs/distributed-tracing.md#4-sampling-drop-metrics",
+      "gridPos": { "h": 8, "w": 6, "x": 0, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "1 - (rate(tempo_ingester_traces_created_total[5m]) / clamp_min(rate(tempo_distributor_spans_received_total[5m]), 0.001))",
+          "legendFormat": "Drop ratio"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Traces Received vs Retained",
+      "description": "Spans received by Tempo distributor vs traces accepted after tail sampling. See docs/distributed-tracing.md#4-sampling-drop-metrics",
+      "gridPos": { "h": 8, "w": 18, "x": 6, "y": 1 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(tempo_distributor_spans_received_total[5m])",
+          "legendFormat": "Spans received/s"
+        },
+        {
+          "expr": "rate(tempo_ingester_traces_created_total[5m])",
+          "legendFormat": "Traces retained/s"
+        },
+        {
+          "expr": "rate(tempo_sampler_traces_dropped_total[5m])",
+          "legendFormat": "Traces dropped/s"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "row",
+      "title": "Policy Breakdown",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 9 },
+      "collapsed": false
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Traces Retained per Sampling Policy",
+      "description": "Breakdown of retained traces by tail-sampling policy (errors, slow, payment-path, baseline). See monitoring/tempo.yml for policy definitions.",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 10 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (policy) (rate(tempo_sampler_traces_sampled_total[5m]))",
+          "legendFormat": "{{policy}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Payment Path Traces",
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 18 },
+      "collapsed": false
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Discarded Spans (buffer overflow)",
+      "description": "Spans dropped due to buffer overflow or malformed data. Non-zero values indicate Tempo is overwhelmed or receiving invalid data.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(tempo_discarded_spans_total[5m])",
+          "legendFormat": "Discarded spans/s"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "gauge",
+      "title": "Error Traces Retained (last 5m)",
+      "description": "Traces retained by the errors-policy. Should be 100% of all error traces. See monitoring/tempo.yml errors-policy.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "green", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "increase(tempo_sampler_traces_sampled_total{policy=\"errors-policy\"}[5m])",
+          "legendFormat": "Error traces kept"
+        }
+      ]
+    }
+  ]
+}
