@@ -1,9 +1,36 @@
 /**
  * BullMQ Transaction Retry Queue Configuration
- * 
+ *
  * This module provides a production-ready job queue system for retrying
  * failed Stellar transactions with exponential backoff, dead-letter queue support,
  * comprehensive monitoring, and idempotency guarantees.
+ *
+ * ── Idempotency key derivation (Issue #893) ───────────────────────────────────
+ *
+ * Handler: transaction-retry
+ * Queue:   transaction-retry-queue
+ * Key:     "tx-<transactionHash>"
+ *   where <transactionHash> is the Stellar transaction hash (SHA-256 hex, 64 chars,
+ *   assigned by the network — globally unique within the Stellar ledger).
+ *   The "tx-" prefix scopes the key to this queue so a hash that appears in both
+ *   the main processing queue and this retry queue uses distinct job IDs.
+ *
+ * Idempotency TTL: jobs are retained in the failed state indefinitely
+ *   (removeOnFail: false) and in the completed state for 1 hour / 1000 jobs,
+ *   whichever comes first. During that window a second add() with the same jobId
+ *   returns the existing job state without spawning a duplicate execution.
+ *
+ * Ack semantics (Issue #893 — ack only after durable side effects commit):
+ *   The handler (processTransactionRetryJob) performs the following in order:
+ *     1. Idempotency check: query Payment collection by txHash.
+ *        If found → no-op, metric incremented, job acked (return, not throw).
+ *     2. Verify transaction on Stellar (may throw — job is NOT yet acked).
+ *     3. Record payment in MongoDB (durable side effect).
+ *        If this throws → job throws, BullMQ reschedules with backoff (NOT acked).
+ *     4. Only if step 3 completes without error does the handler return success,
+ *        causing BullMQ to ack the job (move to completed state).
+ *   The queue is therefore at-least-once: a crash between steps 2 and 4 results
+ *   in re-delivery. Step 1 makes re-delivery a no-op for the application layer.
  */
 
 const { captureTraceContext, runTracedJob } = require('../tracing/spans');
@@ -392,17 +419,24 @@ async function processTransactionRetryJob(job) {
   });
   
   try {
-    // Idempotency check - prevent duplicate processing
+    // Idempotency check — prevent duplicate processing.
+    // Key: "tx-<transactionHash>" (see module-level doc for derivation rationale).
+    // This fires BEFORE any durable write so a duplicate delivery is a true no-op.
+    // The job is acked (return, not throw) so BullMQ does not re-deliver again.
     if (await isTransactionAlreadyProcessed(transactionHash)) {
+      try {
+        const { queueDuplicateDeliveryTotal } = require('../metrics');
+        queueDuplicateDeliveryTotal.inc({ queue: QUEUE_NAMES.TRANSACTION_RETRY, handler: 'transaction-retry' });
+      } catch (_) { /* metrics not critical */ }
       logEvent('JOB_IDEMPOTENT_SKIP', {
         jobId: job.id,
         transactionHash,
         reason: 'Transaction already processed successfully',
       });
-      return { 
-        success: true, 
-        skipped: true, 
-        reason: 'Transaction already processed' 
+      return {
+        success: true,
+        skipped: true,
+        reason: 'Transaction already processed',
       };
     }
     
