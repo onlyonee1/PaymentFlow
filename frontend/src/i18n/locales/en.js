@@ -290,6 +290,8 @@ const en = {
     memoRequired: "Memo (required)",
     scanWithWallet: "Scan with Stellar Wallet",
     qrAria: "QR code for payment to {{address}}",
+    qrUnavailable: "Payment details incomplete — QR code unavailable",
+    regenerateQr: "Regenerate QR",
     walletCompatibility: "Compatible with Lobstr, Solar, XBULL and any SEP-0007 wallet.",
     memoType: "Memo type",
     memoTypeText: "Text (default)",
