@@ -1,5 +1,5 @@
 /**
- * ReceiptDownloadButton — Issue #604
+ * ReceiptDownloadButton — Issue #604, hardened in #861
  *
  * Downloads a PDF receipt for a confirmed payment.
  * Uses the backend GET /api/receipts/:txHash?format=pdf endpoint.
@@ -7,9 +7,21 @@
  * The PDF is generated server-side by receiptPdfService. This component
  * triggers the download via a temporary <a> tag so it works on mobile
  * (iOS Safari, Android Chrome) without opening in a new tab.
+ *
+ * Issue #861 hardening:
+ *   - Blob fetches retry with bounded exponential backoff (max 3 attempts)
+ *     through fetchBlobWithRetry, shared with the reports download path.
+ *   - A terminal failure renders an actionable inline error plus a retry
+ *     button instead of failing silently.
+ *   - Concurrent clicks are ignored while a download is in flight.
  */
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { getReceiptDownloadUrl } from "../services/api";
+import {
+  downloadBlob,
+  fetchBlobWithRetry,
+  getServerFilename,
+} from "../utils/downloadBlob";
 
 export default function ReceiptDownloadButton({
   txHash,
@@ -18,9 +30,12 @@ export default function ReceiptDownloadButton({
 }) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState(null);
+  // Guards against overlapping clicks racing two retry cycles (#861).
+  const inFlightRef = useRef(false);
 
-  async function handleDownload() {
-    if (!txHash || downloading) return;
+  const handleDownload = useCallback(async () => {
+    if (!txHash || downloading || inFlightRef.current) return;
+    inFlightRef.current = true;
     setDownloading(true);
     setError(null);
 
@@ -28,7 +43,7 @@ export default function ReceiptDownloadButton({
       const url = getReceiptDownloadUrl(txHash);
       // Fetch as blob so the download works on iOS Safari and Android Chrome
       // (anchor[download] alone does not trigger a download cross-origin).
-      const response = await fetch(url, {
+      const { response, blob } = await fetchBlobWithRetry(url, {
         headers: {
           Authorization: `Bearer ${
             (typeof localStorage !== "undefined" &&
@@ -38,25 +53,23 @@ export default function ReceiptDownloadButton({
         },
       });
 
-      if (!response.ok) {
-        throw new Error(`Server returned ${response.status}`);
-      }
-
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = objectUrl;
-      anchor.download = `receipt-${txHash.slice(0, 12)}.pdf`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-      URL.revokeObjectURL(objectUrl);
+      const filename = getServerFilename(
+        response,
+        `receipt-${String(txHash).slice(0, 12)}.pdf`
+      );
+      downloadBlob(blob, filename);
     } catch (err) {
-      setError("Failed to download receipt. Please try again.");
+      const status = err?.status;
+      setError(
+        status
+          ? `Failed to download receipt (server returned ${status}). Please try again.`
+          : "Failed to download receipt. Please check your connection and try again."
+      );
     } finally {
+      inFlightRef.current = false;
       setDownloading(false);
     }
-  }
+  }, [txHash, downloading]);
 
   return (
     <div>
@@ -117,17 +130,40 @@ export default function ReceiptDownloadButton({
         )}
       </button>
       {error && (
-        <p
+        <div
           role="alert"
+          aria-live="polite"
+          data-testid="receipt-download-error"
           style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "0.5rem",
+            flexWrap: "wrap",
+            marginTop: "0.375rem",
             color: "var(--danger, #ef4444)",
             fontSize: "0.8rem",
-            marginTop: "0.375rem",
-            marginBottom: 0,
           }}
         >
-          {error}
-        </p>
+          <span style={{ flex: 1, minWidth: "12rem" }}>{error}</span>
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={downloading}
+            className="btn btn-sm btn-ghost"
+            aria-label="Retry receipt download"
+            style={{
+              color: "inherit",
+              borderColor: "currentColor",
+              cursor: downloading ? "not-allowed" : "pointer",
+              fontFamily: "inherit",
+              fontSize: "0.78rem",
+              fontWeight: 600,
+              padding: "0.25rem 0.6rem",
+            }}
+          >
+            Retry
+          </button>
+        </div>
       )}
       <style>{`
         @keyframes receipt-btn-spin { to { transform: rotate(360deg); } }

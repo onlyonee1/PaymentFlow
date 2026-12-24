@@ -91,6 +91,85 @@ export function downloadBlob(blob, filename) {
   }
 }
 
+/**
+ * Bounded retry policy for blob downloads (#861): at most three attempts with
+ * exponential backoff between them. Exported so callers and tests share the
+ * same contract as the axios read-retry interceptor.
+ */
+export const DOWNLOAD_MAX_ATTEMPTS = 3;
+export const DOWNLOAD_RETRY_BASE_DELAY_MS = 250;
+
+function sleep(ms) {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+function statusIsRetryable(status) {
+  return status === 429 || status >= 500;
+}
+
+/**
+ * Fetch a binary payload with bounded exponential backoff (#861).
+ *
+ * Retries network-level failures and retryable HTTP statuses (429 / 5xx) up to
+ * `maxAttempts` total attempts. Non-retryable responses (other 4xx) fail fast,
+ * and the terminal error carries the last observed HTTP status so callers can
+ * render an actionable message with a retry affordance.
+ *
+ * @param {string} url
+ * @param {object}   [options]
+ * @param {object}   [options.headers]         Request headers.
+ * @param {number}   [options.maxAttempts]    Total attempt cap (default 3).
+ * @param {number}   [options.baseDelayMs]     First backoff delay (default 250 ms).
+ * @param {Function} [options.fetchImpl]       Injectable fetch for tests.
+ * @param {Function} [options.sleepImpl]       Injectable delay for tests.
+ * @returns {Promise<{ response: Response, blob: Blob }>}
+ */
+export async function fetchBlobWithRetry(url, {
+  headers = {},
+  maxAttempts = DOWNLOAD_MAX_ATTEMPTS,
+  baseDelayMs = DOWNLOAD_RETRY_BASE_DELAY_MS,
+  fetchImpl = null,
+  sleepImpl = sleep,
+} = {}) {
+  // Resolved lazily so environments (and tests) that install `fetch` after
+  // module load still work.
+  const doFetch = fetchImpl
+    || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
+  if (typeof doFetch !== 'function') {
+    throw new Error('fetch is not available in this environment');
+  }
+
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response;
+    try {
+      response = await doFetch(url, { headers });
+    } catch (networkError) {
+      lastError = networkError;
+      if (attempt === maxAttempts) break;
+      await sleepImpl(baseDelayMs * (2 ** (attempt - 1)));
+      continue;
+    }
+
+    if (response && response.ok) {
+      const blob = await response.blob();
+      return { response, blob };
+    }
+
+    const status = response ? response.status : 0;
+    lastError = new Error(`Server returned ${status}`);
+    lastError.status = status;
+    if (!statusIsRetryable(status) || attempt === maxAttempts) break;
+    await sleepImpl(baseDelayMs * (2 ** (attempt - 1)));
+  }
+
+  if (lastError) {
+    lastError.attempts = maxAttempts;
+    throw lastError;
+  }
+  throw new Error('Download failed');
+}
+
 /** Start a browser-managed download without buffering the file in JavaScript. */
 export function downloadFile(url, filename) {
   const link = document.createElement("a");

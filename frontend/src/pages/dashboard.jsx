@@ -288,6 +288,57 @@ function Dashboard() {
     setEditingStudentData(null);
   }
 
+  // Minimal CSV import for the onboarding empty state. Each row is created
+  // through the existing POST /students endpoint; row-level failures are
+  // reported as a partial import instead of aborting the whole file.
+  async function handleStudentImport(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setImportingStudents(true);
+    setImportMessage(null);
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const header = lines.shift()?.toLowerCase() ?? "";
+      if (!header.includes("name")) {
+        setImportMessage({ type: "error", text: "The CSV must start with a header row containing a name column." });
+        return;
+      }
+      let imported = 0;
+      for (const line of lines) {
+        const [name, className = "", parentEmail = "", parentPhone = ""] = line.split(",");
+        if (!name?.trim()) continue;
+        try {
+          await registerStudent({
+            name: name.trim(),
+            class: className.trim(),
+            parentEmail: parentEmail.trim(),
+            parentPhone: parentPhone.trim(),
+          });
+          imported += 1;
+        } catch {
+          // Row failed — counted in the partial-import summary below.
+        }
+      }
+      setImportMessage({
+        type: imported === 0 ? "error" : "success",
+        text: imported === 0
+          ? "No students could be imported. Check the CSV rows and try again."
+          : `Imported ${imported} of ${lines.length} students.`,
+      });
+      if (imported > 0) {
+        invalidateDashboardData();
+        fetchSummary();
+        fetchStudents(null, debouncedSearch, statusFilter, classFilter);
+      }
+    } catch {
+      setImportMessage({ type: "error", text: "Could not read the selected file." });
+    } finally {
+      setImportingStudents(false);
+    }
+  }
+
   function handleSaveStudent() {
     invalidateDashboardData();
     handleCloseForm();
