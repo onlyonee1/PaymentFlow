@@ -1,4 +1,13 @@
 {
   "root": true,
-  "extends": "next/core-web-vitals"
+  "extends": "next/core-web-vitals",
+  "rules": {
+    "no-restricted-syntax": [
+      "warn",
+      {
+        "selector": "Literal[value=/^#[0-9a-fA-F]{3,8}$/]",
+        "message": "Use semantic CSS tokens (var(--token-name)) instead of hardcoded hex colors. See docs/color-token-audit.md"
+      }
+    ]
+  }
 }

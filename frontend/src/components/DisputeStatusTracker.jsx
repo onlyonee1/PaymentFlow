@@ -65,7 +65,7 @@ export default function DisputeStatusTracker({ status = "open" }) {
             left: 20,
             width: `${(currentStepIndex / 2) * 100}%`,
             height: 3,
-            background: isRejected ? "#ef4444" : "var(--primary, #3b82f6)",
+            background: isRejected ? "var(--danger)" : "var(--primary, #3b82f6)",
             zIndex: 1,
             transition: "width 0.3s ease",
           }}
@@ -89,9 +89,9 @@ export default function DisputeStatusTracker({ status = "open" }) {
             circleBorder = "var(--primary, #3b82f6)";
             textColor = "var(--text)";
           } else if (isCurrent) {
-            circleBg = isRejected ? "#ef4444" : "var(--primary, #3b82f6)";
-            circleBorder = isRejected ? "#ef4444" : "var(--primary, #3b82f6)";
-            textColor = isRejected ? "#ef4444" : "var(--primary, #3b82f6)";
+            circleBg = isRejected ? "var(--danger)" : "var(--primary, #3b82f6)";
+            circleBorder = isRejected ? "var(--danger)" : "var(--primary, #3b82f6)";
+            textColor = isRejected ? "var(--danger)" : "var(--primary, #3b82f6)";
           }
 
           return (

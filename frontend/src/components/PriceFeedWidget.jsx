@@ -101,7 +101,7 @@ export function PriceTicker() {
         fontSize: '0.78rem',
         fontFamily: 'monospace',
         fontWeight: 600,
-        color: stale ? '#f59e0b' : 'rgba(255,255,255,0.8)',
+        color: stale ? 'var(--warning)' : 'rgba(255,255,255,0.8)',
         background: 'rgba(255,255,255,0.06)',
         border: `1px solid ${stale ? 'rgba(245,158,11,0.4)' : 'rgba(255,255,255,0.1)'}`,
         borderRadius: '6px',
@@ -182,7 +182,7 @@ export function PriceFeedCard() {
         .pfc-wrap:hover { box-shadow: 0 4px 18px -4px rgba(0,0,0,0.18); }
         .pfc-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
         .pfc-label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-muted); }
-        .pfc-stale-badge { font-size: 0.75rem; color: #f59e0b; display: flex; align-items: center; gap: 0.2rem; }
+        .pfc-stale-badge { font-size: 0.75rem; color: var(--warning); display: flex; align-items: center; gap: 0.2rem; }
         .pfc-rate { font-size: 1.5rem; font-weight: 800; font-family: monospace; color: var(--text); line-height: 1.1; }
         .pfc-change { font-size: 0.8rem; font-weight: 600; margin-top: 0.2rem; }
         .pfc-sparkline-wrap { margin-top: 0.75rem; line-height: 0; }
@@ -233,7 +233,7 @@ export function PriceFeedCard() {
         </div>
 
         {change24h != null && (
-          <div className="pfc-change" style={{ color: up ? '#10b981' : '#ef4444' }}>
+          <div className="pfc-change" style={{ color: up ? 'var(--success)' : 'var(--danger)' }}>
             {up ? '▲' : '▼'} {Math.abs(change24h).toFixed(2)}% 24 h
           </div>
         )}

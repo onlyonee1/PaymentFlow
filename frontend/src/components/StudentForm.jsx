@@ -140,8 +140,8 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
   }
 
   function fieldBorderColor(name) {
-    if (fieldErrors[name]) return "#f87171";
-    if (touchedFields[name] && !fieldErrors[name] && formData[name]) return "#22c55e";
+    if (fieldErrors[name]) return "var(--danger)";
+    if (touchedFields[name] && !fieldErrors[name] && formData[name]) return "var(--success)";
     return "var(--border)";
   }
 
@@ -174,11 +174,11 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
 
         {error && (
           <div style={{
-            background: "#fee2e2",
-            border: "1px solid #fecaca",
+            background: "var(--danger-bg)",
+            border: "1px solid var(--danger-border)",
             borderRadius: "6px",
             padding: "0.75rem 1rem",
-            color: "#991b1b",
+            color: "var(--danger-text)",
             marginBottom: "1rem",
             fontSize: "0.875rem",
           }}>
@@ -188,11 +188,11 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
 
         {success && (
           <div style={{
-            background: "#dcfce7",
-            border: "1px solid #bbf7d0",
+            background: "var(--success-bg)",
+            border: "1px solid var(--success-border)",
             borderRadius: "6px",
             padding: "0.75rem 1rem",
-            color: "#166534",
+            color: "var(--success-text)",
             marginBottom: "1rem",
             fontSize: "0.875rem",
           }}>
@@ -262,7 +262,7 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
               {touchedFields.name && !fieldErrors.name && formData.name && (
                 <span
                   aria-hidden="true"
-                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "var(--success)", fontWeight: 700 }}
                 >✓</span>
               )}
             </div>
@@ -271,7 +271,7 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
                 id="sf-name-error"
                 role="alert"
                 aria-live="polite"
-                style={{ color: "#dc2626", fontSize: "0.78rem" }}
+                style={{ color: "var(--danger)", fontSize: "0.78rem" }}
               >{fieldErrors.name}</span>
             )}
           </div>
@@ -307,7 +307,7 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
               {touchedFields.class && !fieldErrors.class && formData.class && (
                 <span
                   aria-hidden="true"
-                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "var(--success)", fontWeight: 700 }}
                 >✓</span>
               )}
             </div>
@@ -347,7 +347,7 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
               {touchedFields.parentEmail && !fieldErrors.parentEmail && formData.parentEmail && (
                 <span
                   aria-hidden="true"
-                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "#22c55e", fontWeight: 700 }}
+                  style={{ position: "absolute", right: "0.75rem", top: "50%", transform: "translateY(-50%)", color: "var(--success)", fontWeight: 700 }}
                 >✓</span>
               )}
             </div>
@@ -356,7 +356,7 @@ export default function StudentForm({ student, onClose, onSave, onMutate, onOpti
                 id="sf-parentEmail-error"
                 role="alert"
                 aria-live="polite"
-                style={{ color: "#dc2626", fontSize: "0.78rem" }}
+                style={{ color: "var(--danger)", fontSize: "0.78rem" }}
               >{fieldErrors.parentEmail}</span>
             )}
           </div>
