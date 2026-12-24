@@ -10,6 +10,17 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  registry-validation:
+    name: Validate contract registry schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+      - name: Validate contract registry schema
+        run: node scripts/validate-registry.js
+
   version-drift:
     name: Check dependency version drift
     runs-on: ubuntu-latest

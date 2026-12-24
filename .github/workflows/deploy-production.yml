@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
+      - name: Validate contract registry (preflight)
+        run: node scripts/validate-registry.js
+
       - name: Set image tag
         id: meta
         run: |
