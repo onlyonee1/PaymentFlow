@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "description": "Per-entry-point Soroban instruction budget envelopes. CI fails when a simulation exceeds its envelope. Raise an envelope by adding a new entry with an incremented 'version' and a mandatory 'rationale' field explaining the regression. Never delete old entries — they form an audit trail.",
+  "envelopes": [
+    {
+      "entryPoint": "pay",
+      "maxInstructions": 500000,
+      "version": 1,
+      "rationale": "Initial envelope for the pay entry point, measured against the v1 contract on 2025-07-07. Covers fee lookup, transfer, and audit log write."
+    },
+    {
+      "entryPoint": "refund",
+      "maxInstructions": 420000,
+      "version": 1,
+      "rationale": "Initial envelope for the refund entry point, measured on 2025-07-07. Covers balance check, reversal write, and event emission."
+    },
+    {
+      "entryPoint": "allocate_fee",
+      "maxInstructions": 380000,
+      "version": 1,
+      "rationale": "Initial envelope for allocate_fee, measured on 2025-07-07. Pure arithmetic + storage write path."
+    },
+    {
+      "entryPoint": "verify_payment",
+      "maxInstructions": 310000,
+      "version": 1,
+      "rationale": "Initial envelope for verify_payment, measured on 2025-07-07. Read-only path: load, compare, return."
+    }
+  ]
+}
