@@ -70,6 +70,17 @@ jobs:
       - name: Scan example files for secret material
         run: node scripts/scan-example-secrets.js
 
+  env-docs:
+    name: Validate environment variable reference docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+      - name: Validate env reference coverage and classifications
+        run: node scripts/validate-env-docs.js
+
   secret-scan-repo:
     name: Scan repository for committed Stellar secret keys
     runs-on: ubuntu-latest
@@ -770,6 +781,7 @@ jobs:
       - version-drift
       - audit
       - secret-scan
+      - env-docs
       - secret-scan-repo
       - secret-scan-gitleaks
       - migrations

@@ -12,8 +12,10 @@ the procedures for rotating each, and how to record a rotation in the CI audit t
 | `JWT_SECRET` | **90 days** | `scripts/rotate-jwt-secret.js` | [JWT Secret](#jwt_secret) |
 | `WEBHOOK_SECRET_ENCRYPTION_KEY` | **90 days** | `scripts/rotate-webhook-encryption-key.js` | [Webhook Encryption Key](#webhook_secret_encryption_key) |
 | `SIGNER_MASTER_KEY` | **180 days** | `scripts/rotate-signer-key-staged.js` | [Signer Master Key](#signer_master_key) |
-| MongoDB credentials | **180 days** | Manual | [MongoDB Credentials](#mongodb-credentials) |
-| API keys / external tokens | **365 days** | Manual | [API Keys](#api-keys--external-tokens) |
+| Internal encryption & signing keys (`STUDENT_PII_ENCRYPTION_KEY`, `RECEIPT_SIGNATURE_SECRET`, `AUDIT_HMAC_KEY`, cursor HMAC keys, `EMAIL_UNSUBSCRIBE_SECRET`, `APPROVAL_SECRET`) | **90–180 days** | Staged / Manual | [Internal Encryption and Signing Keys](#internal-encryption-and-signing-keys) |
+| Admin & infrastructure credentials (`ADMIN_PASSWORD*`, `SCHOOL_ADMIN_PASSWORD*`, `REDIS_PASSWORD`, `METRICS_*TOKEN`, `GRAFANA_PASSWORD`) | **90 days** | Manual / Hash script | [Admin and Infrastructure Credentials](#admin-and-infrastructure-credentials) |
+| MongoDB credentials (`MONGO_URI`, `MONGO_ROOT_PASSWORD`) | **180 days** | Manual | [MongoDB Credentials](#mongodb-credentials) |
+| API keys / external tokens (`SMTP_PASS`, `SENDGRID_API_KEY`, `TWILIO_AUTH_TOKEN`, `COINGECKO_API_KEY`, webhook/backup tokens) | **365 days** | Manual | [API Keys](#api-keys--external-tokens) |
 
 The CI workflow (`.github/workflows/secret-rotation.yml`) runs daily at 08:00 UTC and
 alerts if any secret is past its due date. It reads the `SECRET_ROTATION_LAST_*` GitHub
@@ -198,6 +200,38 @@ node scripts/rotate-signer-key-staged.js --apply
 5. Verify `/health` shows `database.status: "healthy"`.
 6. Update `SECRET_ROTATION_LAST_MONGO` in GitHub Secrets.
 7. Trigger the CI audit log workflow.
+
+---
+
+## Internal Encryption and Signing Keys
+
+**Covers**: `STUDENT_PII_ENCRYPTION_KEY` (180 days), `RECEIPT_SIGNATURE_SECRET` (90 days), `AUDIT_HMAC_KEY` (90 days), `AUDIT_CURSOR_HMAC_KEY` (90 days), `LIST_CURSOR_HMAC_KEY` (90 days), `EMAIL_UNSUBSCRIBE_SECRET` (90 days), and `APPROVAL_SECRET` (90 days).
+
+**Purpose**: Protect student PII at rest and authenticate receipts, audit chains, pagination cursors, unsubscribe tokens, and approval actions.
+
+**Rotation period**: 90 days for HMAC/signing tokens; 180 days for `STUDENT_PII_ENCRYPTION_KEY`.
+
+**Procedure**:
+1. Generate a fresh 32-byte hex key with `openssl rand -hex 32`.
+2. For encryption-at-rest keys (`STUDENT_PII_ENCRYPTION_KEY`), schedule a re-encryption maintenance window and verify decryption before removing the previous key.
+3. For stateless HMAC/signing keys (`RECEIPT_SIGNATURE_SECRET`, `AUDIT_HMAC_KEY`, `AUDIT_CURSOR_HMAC_KEY`, `LIST_CURSOR_HMAC_KEY`, `EMAIL_UNSUBSCRIBE_SECRET`, `APPROVAL_SECRET`), update the secret manager entry and perform a rolling restart of `deployment/backend`.
+4. Verify `/health` is green and record the rotation via the CI audit trail workflow.
+
+---
+
+## Admin and Infrastructure Credentials
+
+**Covers**: `ADMIN_PASSWORD`, `ADMIN_PASSWORD_HASH`, `SCHOOL_ADMIN_PASSWORD`, `SCHOOL_ADMIN_PASSWORD_HASH`, `REDIS_PASSWORD`, `METRICS_TOKEN`, `METRICS_BEARER_TOKEN`, and `GRAFANA_PASSWORD`.
+
+**Purpose**: Authenticate break-glass admin logins, Redis clients, Prometheus `/metrics` scraping, and Grafana dashboards.
+
+**Rotation period**: 90 days (or immediately after operator offboarding or suspected exposure).
+
+**Procedure**:
+1. For admin passwords, generate a new bcrypt hash via `node scripts/hash-admin-password.js` and store it in `ADMIN_PASSWORD_HASH` / `SCHOOL_ADMIN_PASSWORD_HASH` (never keep plaintext passwords in production).
+2. For `REDIS_PASSWORD`, `METRICS_TOKEN`, `METRICS_BEARER_TOKEN`, and `GRAFANA_PASSWORD`, generate a random 32-byte token (`openssl rand -hex 32`) and update both the service secret and its consumer (Redis/Prometheus/Grafana) in lockstep.
+3. Perform a rolling restart of affected workloads and confirm health checks and scrape targets remain green.
+4. Record the rotation in the CI audit log.
 
 ---
 

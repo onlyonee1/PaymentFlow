@@ -15,6 +15,7 @@ Thank you for your interest in contributing to StellarEduPay! This guide will he
 - [Testing Requirements](#-testing-requirements)
 - [Pull Request Process](#-pull-request-process)
 - [Architecture Guidelines](#-architecture-guidelines)
+- [Introducing a New Environment Variable](#-introducing-a-new-environment-variable)
 - [Security Best Practices](#-security-best-practices)
 
 ---
@@ -612,6 +613,51 @@ When adding a new feature:
 5. **Add validation** - Create Joi schema in `middleware/schemas/`
 6. **Write tests** - Add unit and integration tests
 7. **Update docs** - Document in relevant markdown files
+
+---
+
+## 🔑 Introducing a New Environment Variable
+
+Every new environment variable introduced in backend code, frontend code, scripts, or Docker Compose files must follow a documented review path so secrets are never left unclassified or unrotated.
+
+### 1. Classify the Variable
+
+Before adding a variable, assign both a **variable classification** (recorded in [`docs/environment-variables.md`](docs/environment-variables.md)) and a **data sensitivity level** (defined in [`docs/data-classification.md`](docs/data-classification.md)):
+
+| Classification | Definition | Sensitivity Levels | Rotation Requirement |
+| --- | --- | --- | --- |
+| `secret` | Cryptographic keys, passwords, bearer tokens, API keys, webhook/HMAC signing secrets, or URIs containing credentials | `CRITICAL` or `SECRET` | **Mandatory** — must link to an entry in [`docs/secret-rotation-schedule.md`](docs/secret-rotation-schedule.md) |
+| `config` | Runtime tuning, URLs, timeouts, limits, ports, pool sizes, retention windows, or operational selectors | `RESTRICTED`, `INTERNAL`, or `PUBLIC` | Not scheduled (change on infrastructure/policy updates) |
+| `feature flag` | Boolean switches toggling product capabilities, safety guards, or optional subsystems (`NEXT_PUBLIC_FEATURE_*`, `*_ENABLED`, `REQUIRE_MFA`, etc.) | `INTERNAL` or `PUBLIC` | Not scheduled (toggle on feature launch/deprecation) |
+
+> **Frontend rule:** Any `NEXT_PUBLIC_*` variable is compiled into the browser bundle and must be classified as `config` or `feature flag` with `PUBLIC` sensitivity — **never** `secret`.
+
+### 2. Contributor Checklist
+
+Complete every item below in the same PR that introduces the variable:
+
+- [ ] **Safe example entry**: Add the variable with a safe placeholder or empty default to root [`.env.example`](.env.example) (and [`backend/.env.example`](backend/.env.example) or [`frontend/.env.local.example`](frontend/.env.local.example) when applicable). Never commit real credentials, 64-char realistic hex keys, or Stellar `S...` keys.
+- [ ] **Reference documentation**: Add a dedicated table row in [`docs/environment-variables.md`](docs/environment-variables.md) with `Classification` (`secret`, `config`, or `feature flag`), `Service`, `Purpose`, `Default`, `Sensitivity`, `Rotation Owner`, and `Rotation Schedule`.
+- [ ] **Configuration & runtime tables**: Add the matching row in [`docs/configuration.md`](docs/configuration.md) and [`docs/environment-reference.md`](docs/environment-reference.md) so startup defaults and missing-variable behavior stay synchronized.
+- [ ] **Secret-class controls** *(required whenever Classification is `secret`)*:
+  - Link the variable's `Rotation Schedule` cell in `docs/environment-variables.md` to its section in [`docs/secret-rotation-schedule.md`](docs/secret-rotation-schedule.md) (add a new schedule section and rotation runbook if no existing category covers it).
+  - Verify the variable is redacted from startup/request logs in [`backend/src/utils/redactConfig.js`](backend/src/utils/redactConfig.js) (`SENSITIVE_KEYS` / `SENSITIVE_LOG_KEY`) and documented in [`docs/data-classification.md`](docs/data-classification.md).
+  - Never echo or assign real-format values in docs, fixtures, or CI logs.
+- [ ] **Startup validation**: If the variable is required for boot or has strict format constraints (URL, integer bounds, Stellar address, minimum secret length), validate it in `backend/src/config/index.js` or `frontend/src/config/env.js`.
+- [ ] **Review path**:
+  - `config` / `feature flag` variables require standard maintainer review.
+  - `secret` variables require an explicit **Security / Platform reviewer sign-off** verifying classification, log redaction, and rotation schedule coverage before merge.
+
+### 3. Automated CI Validation
+
+CI enforces this workflow automatically on every pull request:
+
+| Check | Script / Suite | What it validates |
+| --- | --- | --- |
+| Reference coverage & classification | `node scripts/validate-env-docs.js` | Every active variable in `.env.example`, `backend/.env.example`, and `frontend/.env.local.example` appears in `docs/environment-variables.md` with a valid classification (`secret`, `config`, `feature flag`), and every `secret` links to an existing section in `docs/secret-rotation-schedule.md`. |
+| Example & configuration parity | `tests/envExample.test.js` | Every `process.env` and Compose key is present in `.env.example` without duplicates and documented once in `docs/configuration.md`. |
+| Reference completeness & secret safety | `tests/environmentReference.test.js` | Every runtime/example variable is documented in the reference docs with no secret assignments. |
+| Example secret scan | `node scripts/scan-example-secrets.js` | No real-format Stellar keys, mnemonics, or realistic hex secrets appear in `.env.example` templates. |
 
 ---
 

@@ -63,6 +63,8 @@ comments under any circumstances.
 Source of truth: [`backend/src/utils/redactConfig.js`](../backend/src/utils/redactConfig.js)
 (`SENSITIVE_KEYS` set).
 
+When introducing any new environment variable, follow the classification and review checklist in [`CONTRIBUTING.md`](../CONTRIBUTING.md#-introducing-a-new-environment-variable), assign its operational class (`secret`, `config`, or `feature flag`) in [`docs/environment-variables.md`](environment-variables.md), and link all `secret`-class variables to [`docs/secret-rotation-schedule.md`](secret-rotation-schedule.md).
+
 ### Financial Data
 
 | Field | Description | Handling |
