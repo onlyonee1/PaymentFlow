@@ -612,8 +612,30 @@ jobs:
             ${{ runner.os }}-node-
       - run: npm ci
       - run: cd frontend && npm ci
+      - name: Cache Playwright browser binaries
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          # Playwright stores browser binaries in ~/.cache/ms-playwright by default.
+          # The cache key is keyed by the Playwright package version so a version
+          # bump automatically invalidates the cache and re-downloads fresh binaries.
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
       - name: Install Playwright browsers
+        # Only download binaries on a cache miss.  --with-deps installs OS
+        # packages (libglib, libnss, etc.) that are not cached and must always run.
+        # On a cache hit the download is skipped but deps are still installed.
         run: npx playwright install --with-deps chromium firefox webkit
+      - name: Report Playwright browser cache status
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "✅ Playwright browser cache HIT — binaries restored from cache (skipped download)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⬇️  Playwright browser cache MISS — downloading browser binaries" >> "$GITHUB_STEP_SUMMARY"
+            echo "Cache key: ${{ runner.os }}-playwright-${{ hashFiles('**/package-lock.json') }}" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Validate cross-browser config and smoke suite structure
         run: npx jest --testPathPattern=tests/issue-338-cross-browser-smoke-matrix --forceExit
       - name: Run cross-browser smoke tests (Playwright)
@@ -864,8 +886,24 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
+      - name: Cache Playwright browser binaries
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ matrix.browser }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-${{ matrix.browser }}-
+            ${{ runner.os }}-playwright-
       - name: Install Playwright browsers
         run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Report Playwright browser cache status
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "✅ Browser cache HIT (${{ matrix.browser }}) — binaries restored from cache" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "⬇️  Browser cache MISS (${{ matrix.browser }}) — downloading binaries" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Run cross-browser smoke tests
         run: |
           npx playwright test \

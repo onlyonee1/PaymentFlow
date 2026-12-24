@@ -84,3 +84,87 @@ describe('CI Workflow Caching', () => {
     expect(hasFrontendCi).toBe(true);
   });
 });
+
+describe('CI Playwright Browser Caching (#930)', () => {
+  let ciConfig;
+
+  beforeAll(() => {
+    const ciPath = path.join(__dirname, '../.github/workflows/ci.yml');
+    const ciContent = fs.readFileSync(ciPath, 'utf8');
+    ciConfig = yaml.load(ciContent);
+  });
+
+  test('cross-browser job caches Playwright browser binaries', () => {
+    const steps = ciConfig.jobs['cross-browser'].steps;
+    const pwCacheStep = steps.find(
+      step => step.uses && step.uses.includes('actions/cache') &&
+              step.with && step.with.path &&
+              step.with.path.includes('ms-playwright')
+    );
+    expect(pwCacheStep).toBeDefined();
+  });
+
+  test('cross-browser Playwright cache key is keyed by package-lock.json (invalidates on version bump)', () => {
+    const steps = ciConfig.jobs['cross-browser'].steps;
+    const pwCacheStep = steps.find(
+      step => step.uses && step.uses.includes('actions/cache') &&
+              step.with && step.with.path &&
+              step.with.path.includes('ms-playwright')
+    );
+    expect(pwCacheStep).toBeDefined();
+    expect(pwCacheStep.with.key).toContain('playwright');
+    expect(pwCacheStep.with.key).toContain('hashFiles');
+    expect(pwCacheStep.with.key).toContain('package-lock.json');
+  });
+
+  test('cross-browser Playwright cache has restore-keys for fallback on cache miss', () => {
+    const steps = ciConfig.jobs['cross-browser'].steps;
+    const pwCacheStep = steps.find(
+      step => step.uses && step.uses.includes('actions/cache') &&
+              step.with && step.with.path &&
+              step.with.path.includes('ms-playwright')
+    );
+    expect(pwCacheStep).toBeDefined();
+    expect(pwCacheStep.with['restore-keys']).toBeDefined();
+  });
+
+  test('cross-browser-smoke matrix job caches Playwright browser binaries per browser', () => {
+    // The matrix job caches each browser separately so a single browser
+    // update does not invalidate all browser caches.
+    const jobKey = Object.keys(ciConfig.jobs).find(k =>
+      k !== 'cross-browser' &&
+      ciConfig.jobs[k].steps &&
+      ciConfig.jobs[k].steps.some(
+        s => s.run && s.run.includes('playwright install') && s.run.includes('matrix.browser')
+      )
+    );
+    expect(jobKey).toBeDefined();
+    const steps = ciConfig.jobs[jobKey].steps;
+    const pwCacheStep = steps.find(
+      step => step.uses && step.uses.includes('actions/cache') &&
+              step.with && step.with.path &&
+              step.with.path.includes('ms-playwright')
+    );
+    expect(pwCacheStep).toBeDefined();
+  });
+
+  test('cross-browser-smoke matrix Playwright cache key includes browser name', () => {
+    const jobKey = Object.keys(ciConfig.jobs).find(k =>
+      k !== 'cross-browser' &&
+      ciConfig.jobs[k].steps &&
+      ciConfig.jobs[k].steps.some(
+        s => s.run && s.run.includes('playwright install') && s.run.includes('matrix.browser')
+      )
+    );
+    expect(jobKey).toBeDefined();
+    const steps = ciConfig.jobs[jobKey].steps;
+    const pwCacheStep = steps.find(
+      step => step.uses && step.uses.includes('actions/cache') &&
+              step.with && step.with.path &&
+              step.with.path.includes('ms-playwright')
+    );
+    expect(pwCacheStep).toBeDefined();
+    // Key should include browser to scope the cache per-browser
+    expect(pwCacheStep.with.key).toContain('browser');
+  });
+});

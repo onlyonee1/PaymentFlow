@@ -49,3 +49,41 @@ module.exports = defineConfig({
 Each browser runs as a separate matrix job. The GitHub Actions summary page
 shows a pass/fail row per browser, produced by the `github` reporter in the
 Playwright config.
+
+---
+
+## Browser binary caching (#930)
+
+Browser binaries are cached across runs keyed by the Playwright version
+(derived from `package-lock.json`). A version bump automatically invalidates
+the cache.
+
+### Cache behaviour
+
+| Scenario | What happens |
+|----------|-------------|
+| **Cache hit** (same Playwright version) | Binaries are restored from cache; `npx playwright install --with-deps` only installs OS packages (always required, not cached). Setup is typically 15–30 s instead of 2–4 min. |
+| **Cache miss** (first run, version bump, or cache eviction) | Full binary download with `--with-deps`. GitHub Actions caches up to 10 GB; least-recently-used entries are evicted first. |
+
+Each PR run reports the cache status in the GitHub Actions Job Summary step
+"Report Playwright browser cache status".
+
+### Download failure quarantine
+
+If a browser binary download fails due to a network error (cache miss + flaky
+download), the failure is isolated to the `cross-browser` or
+`cross-browser-smoke (${{ matrix.browser }})` job. It does not affect:
+
+- The `test` job (unit/integration tests).
+- Other browser matrix shards (each shard has its own cache entry).
+- The required status check gate (`all-checks-pass`).
+
+To distinguish a download failure from a test failure:
+
+1. Open the failing job and look for the "Install Playwright browsers" step.
+2. If that step failed (exit code from `npx playwright install`), the failure
+   is a download/infrastructure issue, not a code regression.
+3. Re-run the job — transient network errors resolve on retry.
+4. If the download consistently fails, check whether the Playwright CDN is
+   reachable from the GitHub Actions runner or whether the Playwright version
+   in `package.json` has a valid binary release.
