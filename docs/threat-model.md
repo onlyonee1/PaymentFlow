@@ -30,6 +30,7 @@ In scope: authentication, tenant isolation, payment creation, transaction submis
 | Denial of Service | Redis or queue unavailable | Payments stuck or delayed | Write pause, retry queues, recovery runbooks |
 | Denial of Service | Horizon unavailable | Unknown transaction status | Submission pause and reconciliation retry |
 | Elevation of Privilege | User reaches admin actions | Unauthorized recovery or config changes | Role-based access control and admin audit log |
+| Elevation of Privilege | Immediate contract upgrade by single admin | No notice window for integration partners; unilateral change | Upgrade timelock (48 h notice period), cancellable by scheduling admin, full event audit trail |
 
 ## Money-Moving Controls
 
@@ -46,3 +47,15 @@ Verify provider signatures before parsing business fields, reject callbacks outs
 ## Tenant Isolation Controls
 
 Every query for user-visible payment data must include tenant scope. Tenant IDs must come from authenticated server-side context, not request body alone. Tests should cover cross-tenant reads, writes, webhook events, and SSE subscriptions.
+
+## Contract Upgrade Controls
+
+Contract upgrades are gated by a timelock in `contracts/upgradeControls.js`. The mandatory notice period (default 48 hours) gives integration partners advance visibility before any change takes effect.
+
+- **Schedule**: an authorized admin schedules an upgrade with a unique ID and description. The record is PENDING and carries an `executeAfter` timestamp.
+- **Execute**: only allowed at or after `executeAfter`. Attempting to execute before the window elapses is rejected with `NOTICE_PERIOD_NOT_ELAPSED`.
+- **Cancel**: the scheduling admin may cancel a PENDING upgrade at any time before execution. A different admin cannot cancel another admin's upgrade.
+- **Events**: every action emits a timestamped event (`upgrade:scheduled`, `upgrade:cancelled`, `upgrade:executed`) with the actor ID, so the full audit trail is preserved.
+- Only one upgrade may be PENDING at a time. Scheduling while another is pending is rejected with `UPGRADE_ALREADY_PENDING`.
+
+Tests covering schedule, cancel, execute, cancel-after-window, and unauthorized paths live in `tests/contractUpgradeControls.test.js`.
