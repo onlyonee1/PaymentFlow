@@ -61,7 +61,7 @@ Reports are written to `reports/a11y/` and uploaded as a CI artifact named `a11y
 
 ## Manual Test Scripts
 
-Automated tools catch approximately 30–40 % of WCAG failures. These manual scripts cover the gaps.
+Automated tools catch approximately 30-40 % of WCAG failures. These manual scripts cover the gaps.
 
 ### Keyboard Navigation Pass
 
@@ -79,7 +79,7 @@ Automated tools catch approximately 30–40 % of WCAG failures. These manual scr
    - [ ] Forms can be submitted with `Enter`; dropdowns can be opened with `Space` or `Enter`; modals can be dismissed with `Escape`.
 4. For modals and dialogs:
    - [ ] When a modal opens, focus moves into the modal automatically.
-   - [ ] Tab cycles within the modal (focus trap) — it does not escape to the page behind.
+   - [ ] Tab cycles within the modal (focus trap) -- it does not escape to the page behind.
    - [ ] When the modal closes, focus returns to the element that opened it.
 5. Record any element that cannot be reached or activated with the keyboard as a finding.
 
@@ -92,16 +92,16 @@ Automated tools catch approximately 30–40 % of WCAG failures. These manual scr
 **Goal:** Verify that assistive technologies convey the same information and actions as the visual interface.
 
 **Recommended tools:**
-- **macOS:** VoiceOver (built-in) — enable with `Cmd + F5`
-- **Windows:** NVDA (free) — [download](https://www.nvaccess.org/download/)
-- **Linux:** Orca — `orca` from the terminal
+- **macOS:** VoiceOver (built-in) -- enable with `Cmd + F5`
+- **Windows:** NVDA (free) -- [download](https://www.nvaccess.org/download/)
+- **Linux:** Orca -- `orca` from the terminal
 
 **Steps:**
 
 1. Enable your screen reader and open each page in scope.
 2. Navigate using the screen reader's heading navigation (H key in NVDA/Orca, `Ctrl+Opt+Cmd+H` in VoiceOver) and verify:
    - [ ] The page has a descriptive `<title>` that identifies the application and the current view.
-   - [ ] Headings form a logical outline: one `<h1>`, followed by `<h2>` and `<h3>` sections — no skipped levels.
+   - [ ] Headings form a logical outline: one `<h1>`, followed by `<h2>` and `<h3>` sections -- no skipped levels.
    - [ ] The main content region is wrapped in a `<main>` element or `role="main"`.
 3. Navigate data tables using the screen reader's table commands and verify:
    - [ ] Column and row headers are announced when moving between cells.
@@ -123,7 +123,7 @@ Automated tools catch approximately 30–40 % of WCAG failures. These manual scr
 When an accessibility issue is found (automated or manual):
 
 1. **Open a GitHub issue** with label `accessibility` and, if the fix is deferred, `a11y-debt`.
-   - **Title format:** `[a11y] <Page>: <short description>` — e.g., `[a11y] Payment Form: submit button has no accessible label`
+   - **Title format:** `[a11y] <Page>: <short description>` -- e.g., `[a11y] Payment Form: submit button has no accessible label`
    - **Body:** Include the WCAG success criterion violated (e.g., "SC 1.3.1 Info and Relationships"), observed behaviour, expected behaviour, and reproduction steps.
    - **Severity:** Mark the issue as `critical`, `serious`, `moderate`, or `minor` matching the axe impact level.
 2. Link the issue from the PR where the regression was introduced (if known).
@@ -153,7 +153,7 @@ An exemption may be granted when fixing a violation is not feasible within the c
 1. The PR author opens a GitHub issue for the finding (see [Reporting Findings](#reporting-findings)).
 2. The author adds a comment to the PR explaining: the finding, why it cannot be fixed now, and the mitigation or workaround available to affected users.
 3. A second reviewer with accessibility expertise (or the engineering lead) adds an approval comment referencing the issue number.
-4. The exemption is tracked in `security-exceptions.json` under a new `"a11y_exemptions"` key — see the format below.
+4. The exemption is tracked in `security-exceptions.json` under a new `"a11y_exemptions"` key -- see the format below.
 5. The linked issue remains open and is reviewed at the next sprint planning session.
 
 **Exemption record format in `security-exceptions.json`:**

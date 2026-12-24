@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Issue #960 — Validate a11y exemptions in security-exceptions.json.
+ * Issue #960 -- Validate a11y exemptions in security-exceptions.json.
  *
  * Checks:
  *   1. Every exemption entry has required fields.
