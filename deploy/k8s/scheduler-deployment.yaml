@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scheduler
+  labels:
+    app: scheduler
+spec:
+  # The scheduler is a singleton: exactly one instance coordinates payment
+  # reminders and reconciliation cron jobs. Running multiple instances would
+  # cause duplicate job dispatch. The scheduler-pdb.yaml enforces that it
+  # cannot be voluntarily disrupted without manual intervention.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: scheduler
+  template:
+    metadata:
+      labels:
+        app: scheduler
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      containers:
+        - name: scheduler
+          image: stellaredupay/backend:placeholder
+          imagePullPolicy: IfNotPresent
+          command: ["npm", "run", "scheduler"]
+          # Scheduler is lightweight — it dispatches jobs rather than
+          # executing them, so resource usage is low.
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

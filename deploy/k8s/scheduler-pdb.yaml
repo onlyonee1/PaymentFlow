@@ -1,0 +1,28 @@
+# PodDisruptionBudget for the payment scheduler.
+#
+# maxUnavailable: 0 — the scheduler is a singleton (replicas: 1) that
+# coordinates payment reminders and reconciliation cron jobs. Allowing
+# voluntary disruption would create a window where no scheduler is running,
+# potentially missing time-sensitive payment reminder dispatches.
+#
+# Singleton rationale:
+#   Running more than one scheduler would cause duplicate job dispatch.
+#   Running zero schedulers (even briefly during a node drain) could miss
+#   scheduled payment reminders or reconciliation windows.
+#
+# Operational consequence:
+#   This PDB blocks kubectl drain on any node hosting the scheduler pod.
+#   To drain such a node, cordon it first, then manually delete the
+#   scheduler pod (which will reschedule it on another node) before
+#   proceeding with the drain. See docs/runbooks/worker-drain.md.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: scheduler
+  labels:
+    app: scheduler
+spec:
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: scheduler

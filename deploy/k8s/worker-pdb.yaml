@@ -1,0 +1,28 @@
+# PodDisruptionBudget for the payment queue worker.
+#
+# Guarantees at least 1 worker pod remains available during any voluntary
+# disruption: node drain, cluster autoscaler scale-down, or managed-cluster
+# upgrades. This prevents the payment processing queue from stalling
+# entirely while maintenance is in progress.
+#
+# Sizing rationale:
+#   worker-hpa.yaml sets minReplicas: 2.
+#   minAvailable: 1 allows Kubernetes to voluntarily evict exactly one pod
+#   at a time while the other continues draining the queue. The HPA will
+#   bring up a replacement before the stabilisation window (600 s scale-down
+#   window in worker-hpa.yaml) would ever reduce headroom.
+#
+# Do NOT set minAvailable equal to minReplicas — that blocks all voluntary
+# disruptions and causes node drains to hang indefinitely.
+# See docs/runbooks/worker-drain.md for expected drain flow and escalation.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: worker
+  labels:
+    app: worker
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: worker

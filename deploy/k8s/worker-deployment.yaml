@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app: worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      # Workers process payment queue jobs that can take up to ~60 s.
+      # 90 s gives in-flight jobs time to finish before Kubernetes sends
+      # SIGKILL, preventing mid-flight payment failures on rolling deploys.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+      containers:
+        - name: worker
+          image: stellaredupay/backend:placeholder
+          imagePullPolicy: IfNotPresent
+          # See docs/k8s-resource-sizing.md for sizing rationale.
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          # Health endpoint exposed by the worker process on port 9090.
+          # Reports whether the worker event loop is alive and can dequeue.
+          livenessProbe:
+            httpGet:
+              path: /worker/health
+              port: 9090
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 2

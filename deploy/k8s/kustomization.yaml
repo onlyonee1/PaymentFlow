@@ -28,9 +28,13 @@ kind: Kustomization
 resources:
   - backend-deployment.yaml
   - backend-hpa.yaml
+  - worker-deployment.yaml
   - worker-hpa.yaml
+  - scheduler-deployment.yaml
   - backend-pdb.yaml
   - mongodb-pdb.yaml
+  - worker-pdb.yaml
+  - scheduler-pdb.yaml
   - backend-networkpolicy.yaml
   - backend-service.yaml
   - frontend-deployment.yaml
