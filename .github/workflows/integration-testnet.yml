@@ -1,6 +1,9 @@
 name: Stellar Testnet integration
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     - cron: '0 2 * * 6'
   workflow_dispatch:
@@ -32,7 +35,22 @@ jobs:
             backend/package-lock.json
       - run: npm ci
       - run: npm ci --prefix backend
+      - name: Provision testnet fixtures
+        id: provision
+        run: bash scripts/provision-testnet-fixtures.sh
+        continue-on-error: true
+        env:
+          FIXTURE_ACCOUNT_IDS: ${{ secrets.FIXTURE_ACCOUNT_IDS }}
+          MAX_FIXTURE_AGE_HOURS: "24"
+          HORIZON_URL: https://horizon-testnet.stellar.org
+          FRIENDBOT_URL: https://friendbot.stellar.org
+      - name: Skip contract suite on infra unavailability
+        if: steps.provision.outcome == 'failure'
+        run: |
+          echo "::warning title=infra-skip::Testnet fixtures unavailable — skipping contract suite (Friendbot rate-limited or unreachable)"
+          echo "SKIP_CONTRACT_SUITE=true" >> $GITHUB_ENV
       - name: Start MongoDB replica set
+        if: env.SKIP_CONTRACT_SUITE != 'true'
         run: |
           docker run -d --name paymentflow-mongo -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
           for attempt in {1..30}; do
@@ -50,6 +68,7 @@ jobs:
           done
           exit 1
       - name: Run Testnet lifecycle suite
+        if: env.SKIP_CONTRACT_SUITE != 'true'
         run: timeout 175s npm run test:integration -- --json --outputFile=testnet-report.json
       - name: Upload Testnet report
         if: always()

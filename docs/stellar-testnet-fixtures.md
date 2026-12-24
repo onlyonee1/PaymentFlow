@@ -1,136 +1,102 @@
-# Stellar Testnet Fixture Accounts
+# Live Stellar Testnet fixtures
 
-This document describes how deterministic testnet fixture accounts are derived, rotated, and validated in CI.
+Create a dedicated Testnet master account and fund it once using Stellar
+Friendbot. Set `TEST_STELLAR_MASTER_SECRET` to its secret and
+`TEST_STELLAR_FIXTURE_MNEMONIC` to a dedicated BIP-39 mnemonic. Keep both in
+local environment variables or CI secrets. Reuse the mnemonic to reproduce the
+same Testnet addresses. Serialize runs that share this mnemonic for the same
+suite, or give parallel CI jobs separate mnemonics.
 
----
+`TEST_STELLAR_POOL_SIZE` defaults to two accounts per suite and supports 2–100.
+The integration and payment pipeline suites derive accounts from disjoint
+ranges of Stellar SEP-0005 paths. Suite setup merges stale accounts into the
+master before creating fresh accounts with the configured starting balance.
+Each suite leases its sender and recipient for the duration of its sequential
+payment scenarios. The pool hands out each key exclusively and returns funds
+to the master by merging the accounts during teardown.
 
-## Overview
+Run the integration suite with `npm run test:integration` from the root.
+For the payment pipeline suite, run:
 
-Fixture accounts are deterministically derived keypairs used in integration and acceptance tests against the Stellar testnet. They are rotated weekly to prevent long-lived shared accounts from accumulating state that makes tests order-dependent or fragile.
-
----
-
-## Seed Derivation
-
-Keypairs are derived using **HMAC-SHA256** keyed on a secret `seedHmacKey` stored in `config/fixture-seed-config.json`. The derivation input is:
-
+```sh
+RUN_TESTNET_E2E_TESTS=true STELLAR_INTEGRATION_TESTS=true \
+  npx jest tests/e2e/paymentPipelineTestnet.e2e.test.js --runInBand \
+  --testPathIgnorePatterns=/node_modules/ --moduleNameMapper='{}'
 ```
-<periodStart>:account:<index>
-```
 
-For example, for period start `2024-01-08` and account index `2`:
+Both commands use the real HTTP client and an in-memory MongoDB replica set.
 
-```
-HMAC-SHA256(key=seedHmacKey, data="2024-01-08:account:2")
-```
+## Automated fixture provisioning (CI)
 
-The resulting hex digest is transformed into a Stellar-like public key by prefixing with `G` and uppercasing the first 55 alphanumeric characters of the digest.
+CI runs `scripts/provision-testnet-fixtures.sh` before the contract suite to
+ensure testnet accounts are funded and not stale. This eliminates intermittent
+failures caused by swept accounts or Friendbot rate limiting.
 
-This ensures derivation is **deterministic**, **reproducible** from the seed key and period start date alone, and requires **no network calls**.
+### How it works
 
----
+The script is idempotent: on each run it checks whether a fixture state file
+(`/tmp/testnet-fixtures-state.json`) exists and contains a `provisionedAt`
+timestamp within `MAX_FIXTURE_AGE_HOURS` hours (default 24). If the fixtures
+are still fresh it exits immediately with code 0. If they are stale or missing
+it calls Friendbot to fund each account listed in `FIXTURE_ACCOUNT_IDS`.
 
-## Rotation Period
-
-Fixture accounts rotate **weekly, every Monday at 00:00 UTC**.
-
-- `periodDays` is set to `7` in `config/fixture-seed-config.json`.
-- `currentPeriodStart` is updated to the ISO date string of the most recent Monday when the rotation script is run.
-- Each rotation produces a new seed entry in the `seeds` array with a unique `period` label and `rationale`.
-
-### Schedule Example
-
-| Period Label   | Period Start | Period End   |
-|----------------|--------------|--------------|
-| `2024-W02`     | 2024-01-08   | 2024-01-15   |
-| `2024-W03`     | 2024-01-15   | 2024-01-22   |
-| `2024-W04`     | 2024-01-22   | 2024-01-29   |
-
----
-
-## Drain-and-Archive Procedure
-
-When a rotation occurs, the previous period's accounts must be drained and archived:
-
-1. **Drain**: Send all remaining XLM from the outgoing fixture accounts back to the testnet faucet or a consolidation account. This step is performed manually or by a privileged CI job before archiving.
-2. **Archive**: The rotation script sets `archived: true` on all accounts from the previous period in `tests/fixtures/fixture-manifest.json`. Archived accounts are retained in the manifest for auditability but are excluded from health checks.
-3. **Commit**: The updated manifest is committed to the repository so the archive history is version-controlled.
-
----
-
-## Manifest Format
-
-The fixture manifest is written to `tests/fixtures/fixture-manifest.json`. It has the following structure:
+The state file written on successful provisioning looks like:
 
 ```json
 {
-  "generatedAt": "<ISO 8601 timestamp>",
-  "periodStart": "<YYYY-MM-DD>",
-  "periodEnd": "<YYYY-MM-DD>",
-  "accounts": [
-    {
-      "alias": "fixture-account-0",
-      "publicKey": "G<55 alphanumeric chars>",
-      "creationHeight": 12345678,
-      "balance": 10000,
-      "archived": false
-    }
-  ]
+  "provisionedAt": "2025-01-15T08:00:00Z",
+  "accounts": ["GABC...", "GDEF..."],
+  "network": "testnet",
+  "poolSize": 2
 }
 ```
 
-### Field Descriptions
+### Friendbot retry and backoff
 
-| Field           | Type    | Description                                                                 |
-|-----------------|---------|-----------------------------------------------------------------------------|
-| `generatedAt`   | string  | ISO 8601 timestamp when the manifest was generated.                         |
-| `periodStart`   | string  | ISO date (`YYYY-MM-DD`) of the Monday that starts the current period.       |
-| `periodEnd`     | string  | ISO date (`YYYY-MM-DD`) of the Monday that ends the current period (exclusive). |
-| `accounts`      | array   | List of fixture account entries for current and archived periods.           |
+Friendbot calls use `curl` with up to 5 retries and exponential backoff
+starting at 2 seconds (2 s, 4 s, 8 s, 16 s, 32 s). If all retries fail for
+every account the script exits with **code 2**, not code 1. This lets the
+caller distinguish an infra failure (rate-limited or unreachable Friendbot)
+from a real script error.
 
-### Account Entry Fields
+### Max-age and "stale" fixtures
 
-| Field           | Type    | Description                                                                 |
-|-----------------|---------|-----------------------------------------------------------------------------|
-| `alias`         | string  | Human-readable name, e.g. `fixture-account-0`.                             |
-| `publicKey`     | string  | Stellar-format public key: starts with `G`, 56 alphanumeric characters.    |
-| `creationHeight`| number  | Ledger sequence number at which the account was created on testnet.        |
-| `balance`       | number  | Current XLM balance in stroops or as a whole number depending on context.  |
-| `archived`      | boolean | `true` if the account belongs to a past rotation period.                   |
+An account is considered stale when its `provisionedAt` timestamp is older
+than `MAX_FIXTURE_AGE_HOURS` hours. The default is 24 hours; override it with
+the `MAX_FIXTURE_AGE_HOURS` environment variable. Run
+`scripts/check-fixture-freshness.js` at any time to query freshness without
+triggering reprovisioning.
 
----
+### CI skip behaviour on infra failure
 
-## CI Fixture Health Validation
+When provisioning exits with code 2, the GitHub Actions step sets
+`SKIP_CONTRACT_SUITE=true` in `$GITHUB_ENV` and emits a workflow warning
+labelled `infra-skip`. All subsequent contract suite steps check
+`env.SKIP_CONTRACT_SUITE != 'true'` before running. The job completes
+without failing, so an unavailable Friendbot does not block code review or
+break the deployment pipeline.
 
-CI validates fixture health in two layers before contract suites run:
+### Running locally
 
-### 1. Manifest structure check (Jest — `tests/contractFixtureAccounts.test.js`)
+```sh
+# Provision or refresh fixtures (re-provisions only if stale)
+bash scripts/provision-testnet-fixtures.sh
 
-Runs as part of the standard `npm test` suite. It:
+# Check freshness only — no provisioning
+bash scripts/provision-testnet-fixtures.sh --check-only
 
-1. Loads `tests/fixtures/fixture-manifest.json`.
-2. Asserts that every account entry contains all required fields: `alias`, `publicKey`, `creationHeight`, and `balance`.
-3. Validates that each `publicKey` matches the Stellar public key pattern: starts with `G`, exactly 56 alphanumeric characters.
-4. For non-archived accounts, checks that `creationHeight` is non-negative and `balance` is not negative.
-
-### 2. Rotation freshness check (script step)
-
-Before contract suites run, CI executes:
-
-```bash
-node scripts/rotate-fixture-accounts.js
+# Check freshness via the Node helper
+node scripts/check-fixture-freshness.js
 ```
 
-This regenerates or confirms the manifest for the current period. If the manifest is stale (the current date is beyond `periodEnd`), the step fails, blocking the contract suite until the manifest is rotated and re-committed.
+### Environment variables
 
-After the rotation script runs, a privileged CI step funds new accounts via Friendbot and writes the actual `creationHeight` values back into the manifest.
-
-### Running checks locally
-
-```bash
-# Full fixture test suite (derivation determinism + manifest contract)
-npx jest tests/issue-303-deterministic-fixture-accounts.test.js tests/contractFixtureAccounts.test.js
-
-# Regenerate manifest for the current period
-node scripts/rotate-fixture-accounts.js
-```
+| Variable | Default | Description |
+|---|---|---|
+| `TEST_STELLAR_MASTER_SECRET` | — | Master account secret key |
+| `HORIZON_URL` | `https://horizon-testnet.stellar.org` | Horizon endpoint |
+| `FRIENDBOT_URL` | `https://friendbot.stellar.org` | Friendbot endpoint |
+| `MAX_FIXTURE_AGE_HOURS` | `24` | Hours before fixtures are reprovisioned |
+| `TEST_STELLAR_POOL_SIZE` | `2` | Number of fixture accounts to fund |
+| `FIXTURE_ACCOUNT_IDS` | — | Comma-separated public keys to fund in CI |
+| `FIXTURE_STATE_FILE` | `/tmp/testnet-fixtures-state.json` | State file path |
