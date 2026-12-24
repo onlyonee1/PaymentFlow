@@ -1,5 +1,13 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: School management endpoints — creation, listing, settings, and
+ * rotation of credentials. Public GET / and GET /:schoolId return only
+ * non-sensitive public school metadata (name, slug, active status).
+ * All write operations require requireAdminAuth (platform-admin JWT).
+ */
+
 const express = require('express');
 const { validateQuery } = require('../middleware/validateQuery');
 const queries = require('../middleware/schemas/routeQuerySchemas');

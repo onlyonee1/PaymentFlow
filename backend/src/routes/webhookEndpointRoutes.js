@@ -1,5 +1,13 @@
 'use strict';
 
+/**
+ * @jwt-tenant-scoped
+ * Tenant isolation is enforced via requireSchoolAuth() — a school-scoped JWT
+ * check that extracts schoolId from the token. The controller uses that
+ * schoolId as the query filter. resolveSchool is not used because these
+ * endpoints do not need to look up the school record from the database.
+ */
+
 const express = require('express');
 const router = express.Router();
 const {

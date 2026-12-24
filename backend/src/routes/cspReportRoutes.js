@@ -1,5 +1,12 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: CSP violation report collector. Accepts browser-generated violation
+ * reports (unauthenticated POST per W3C spec). No tenant data is read or
+ * returned; reports are written to logs only.
+ */
+
 const express = require('express');
 const logger = require('../utils/logger').child('CSPReport');
 

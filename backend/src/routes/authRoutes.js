@@ -1,5 +1,13 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: Authentication endpoints (login, logout, token refresh, MFA setup,
+ * session management). No school-scoped data is read or returned. The /me
+ * endpoint returns only the caller's own identity, which is derived from the
+ * JWT — no cross-tenant data exposure.
+ */
+
 const express = require('express');
 const { rl } = require('../middleware/rateLimiter');
 const { handleLogin, handleRefresh, handleLogout, handleMe, handleListSessions, handleRevokeSession, handleRevokeUserSessions, handleRevokeOwnSessions, handleChangePassword, handleResetPassword } = require('../controllers/authController');

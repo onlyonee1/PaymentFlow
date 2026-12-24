@@ -1,5 +1,12 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: Prometheus /metrics endpoint. Returns aggregated process and
+ * application metrics — no school-specific or student PII. Protected by
+ * metricsAuth (bearer-token or IP allow-list) and metricsRateLimiter.
+ */
+
 const express = require('express');
 const { registry } = require('../metrics');
 const { DailyMetrics, DAILY_METRICS_TTL_SECONDS } = require('../models/metricsModel');

@@ -1,5 +1,14 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: Platform-admin operations (DLQ management, log-level, payment limits,
+ * BullMQ / outbox admin). Every endpoint requires requireAdminAuth — a
+ * platform-scoped JWT check — and does not expose per-school tenant data.
+ * School-specific reads (e.g. payment-limits by schoolId) are protected by
+ * requireAdminAuth and operated by platform administrators only.
+ */
+
 const express = require('express');
 const { validateQuery } = require('../middleware/validateQuery');
 const queries = require('../middleware/schemas/routeQuerySchemas');

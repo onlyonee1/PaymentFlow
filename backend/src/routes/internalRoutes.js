@@ -1,6 +1,11 @@
 'use strict';
 
 /**
+ * @global-route SECURITY_REVIEWED
+ * Reason: Internal infrastructure heartbeat endpoints called only by backup
+ * scripts running in the same trusted network. These endpoints write Prometheus
+ * gauge values only — no school-scoped data is read or returned.
+ *
  * POST /api/internal/backup-heartbeat
  *
  * Called by scripts/backup.sh immediately after a successful backup so that

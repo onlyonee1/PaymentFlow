@@ -1,5 +1,13 @@
 'use strict';
 
+/**
+ * @global-route SECURITY_REVIEWED
+ * Reason: Platform super-admin endpoints only. All routes require requireAdminAuth
+ * with a super_admin role check. Data returned (school list, quota metrics) is
+ * aggregated platform-wide by design and is never accessible without a
+ * super-admin JWT.
+ */
+
 const express = require('express');
 const router = express.Router();
 const { listSchools, getMetrics, updateQuota } = require('../controllers/superAdminController');
