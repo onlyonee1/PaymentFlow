@@ -13,6 +13,10 @@ spec:
     metadata:
       labels:
         app: redis
+      annotations:
+        paymentflow.io/resource-sizing-source: "utilization-baseline-2025Q1"
+        paymentflow.io/resource-sizing-rationale: "See docs/k8s-resource-sizing.md; requests=p95 observed, limits=2x CPU / 1.5x memory"
+        paymentflow.io/resource-sizing-reviewed: "2025-01-15"
     spec:
       # Allow Redis to complete BGSAVE on shutdown before SIGKILL.
       terminationGracePeriodSeconds: 30

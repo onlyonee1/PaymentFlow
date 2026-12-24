@@ -119,3 +119,11 @@ When load patterns change:
 3. Validate that the cluster can schedule the target replica count with the new
    values before deploying to production.
 4. Update this document with the new values and the date of the measurement.
+
+---
+
+## Quarterly Review Cadence
+
+Resource values are reviewed every quarter to keep them grounded in actual
+utilization. The schedule, data-collection steps, and manifest-update procedure
+are documented in [`docs/k8s-resource-review-cadence.md`](./k8s-resource-review-cadence.md).

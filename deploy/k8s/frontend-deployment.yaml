@@ -13,6 +13,10 @@ spec:
     metadata:
       labels:
         app: frontend
+      annotations:
+        paymentflow.io/resource-sizing-source: "utilization-baseline-2025Q1"
+        paymentflow.io/resource-sizing-rationale: "See docs/k8s-resource-sizing.md; requests=p95 observed, limits=2x CPU / 1.5x memory"
+        paymentflow.io/resource-sizing-reviewed: "2025-01-15"
     spec:
       # Allow Next.js server to finish serving in-flight requests before SIGKILL.
       # Next.js graceful shutdown is typically fast, but allow 45 s to be safe.
