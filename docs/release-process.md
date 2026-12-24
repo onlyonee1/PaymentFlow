@@ -140,6 +140,58 @@ kubectl delete deployment backend -l environment=canary
 
 See [docs/operator-runbooks.md](operator-runbooks.md#canary-deployment-rollout) for the full canary procedure.
 
+#### Automated gate criteria
+
+The canary promotion gate is evaluated by `scripts/canary-gate.sh` after the soak window elapses. The gate queries Prometheus and applies the following thresholds (defined in `deploy/k8s/overlays/canary/canary-analysis.yaml`):
+
+| Metric | Threshold | Action on breach |
+|--------|-----------|-----------------|
+| 5xx error rate | > 1 % of requests | Automatic rollback |
+| P99 response latency | > 500 ms | Automatic rollback |
+| Soak window | 15 minutes | Minimum observation period before promotion |
+| Minimum request sample | 100 requests | Gates do not apply until this sample is reached |
+
+Run the gate manually:
+```bash
+# Evaluate against a running Prometheus instance
+PROMETHEUS_URL=http://prometheus.cluster.local:9090 ./scripts/canary-gate.sh
+
+# Preview the decision without triggering a non-zero exit
+./scripts/canary-gate.sh --dry-run
+```
+
+The script exits `0` when both gates pass (canary is promoted) and `1` when either gate fails (canary is rolled back). It prints `GATE PASS — promoting canary` or `GATE FAIL — rolling back` as a final line so the calling CI step or operator can grep for the outcome.
+
+#### Canary metrics on the release dashboard
+
+Canary pods carry the label `environment: canary` (applied by the kustomize overlay's `commonLabels`). Filter the Grafana release dashboard to canary traffic by adding the label selector `{environment="canary"}` to any PromQL query or panel variable. Useful panels during the soak window:
+
+- **API error rate** — `rate(http_requests_total{job="backend", environment="canary", status=~"5.."}[5m])`
+- **P99 latency** — `histogram_quantile(0.99, rate(http_request_duration_ms_bucket{job="backend", environment="canary"}[5m]))`
+- **Request throughput** — `rate(http_requests_total{job="backend", environment="canary"}[5m])`
+
+Keep the dashboard open during the soak window. If Grafana shows values approaching the gate thresholds before the script runs, initiate a manual rollback rather than waiting for the automated gate.
+
+#### Override criteria for manual decisions
+
+The on-call engineer may manually promote or roll back the canary regardless of automated gate results under the following conditions:
+
+| Condition | Permitted action | Rationale |
+|-----------|-----------------|-----------|
+| Prometheus is unavailable and gates cannot be evaluated | Manual promote **or** rollback based on log/health-check review | Gate cannot run; human judgement substitutes |
+| Error rate is above threshold but all errors are traced to a known, pre-existing issue unrelated to this release | Manual promote after confirming no new error types | Gate is triggering on noise, not on the new revision |
+| Latency spike is caused by a downstream dependency (e.g. MongoDB replica election) with no code change involved | Manual promote once dependency recovers and latency returns to baseline | Canary code is not at fault |
+| A critical security patch must reach production immediately | Manual promote, skipping the soak window | Risk of delayed patch outweighs canary risk; requires engineering-lead approval |
+| Canary pod is healthy but traffic is too low to reach `min_request_sample` within a reasonable time | Manual promote after a minimum of 30 minutes observation with no errors | Gate sample threshold cannot be reached in low-traffic windows |
+| Any gate result contradicts direct evidence of user impact (e.g. payment failures, support escalations) | Manual rollback immediately | User impact takes precedence over gate automation |
+
+**All manual overrides must be logged in the incident record** (or the release PR if no incident is open) with:
+- the override condition that applied,
+- the engineer who made the decision, and
+- a brief justification.
+
+Undocumented overrides are treated as process violations in the post-incident review.
+
 ---
 
 ## Post-Deploy Smoke Tests

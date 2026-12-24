@@ -1,0 +1,51 @@
+name: Canary Deployment Gate
+
+on:
+  push:
+    paths:
+      - 'deploy/k8s/**'
+  pull_request:
+    paths:
+      - 'deploy/k8s/**'
+
+jobs:
+  validate-canary-manifests:
+    name: Validate canary kustomize manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install kustomize
+        run: |
+          curl -s https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash
+          sudo mv kustomize /usr/local/bin/
+
+      - name: Build canary manifests
+        run: |
+          kustomize build deploy/k8s/overlays/canary > /dev/null && echo "Canary manifests valid"
+
+      - name: Verify canary-analysis ConfigMap is present
+        run: |
+          kustomize build deploy/k8s/overlays/canary | grep -q "canary-analysis-config" && echo "Canary analysis config found"
+
+  document-canary-thresholds:
+    name: Document canary gate thresholds
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Print canary-analysis ConfigMap
+        run: cat deploy/k8s/overlays/canary/canary-analysis.yaml
+
+      - name: Summarise gate thresholds
+        run: |
+          echo "========================================"
+          echo "  Canary gate threshold summary"
+          echo "========================================"
+          echo "  Error rate threshold : $(grep 'error_rate_threshold:' deploy/k8s/overlays/canary/canary-analysis.yaml | awk '{print $2}' | tr -d '"') (1% of requests returning 5xx triggers rollback)"
+          echo "  P99 latency threshold: $(grep 'latency_p99_threshold_ms:' deploy/k8s/overlays/canary/canary-analysis.yaml | awk '{print $2}' | tr -d '"') ms"
+          echo "  Soak window          : $(grep 'soak_window_minutes:' deploy/k8s/overlays/canary/canary-analysis.yaml | awk '{print $2}' | tr -d '"') minutes"
+          echo "  Min request sample   : $(grep 'min_request_sample:' deploy/k8s/overlays/canary/canary-analysis.yaml | awk '{print $2}' | tr -d '"') requests"
+          echo "========================================"

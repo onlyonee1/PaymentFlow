@@ -6,6 +6,9 @@ namespace: default
 bases:
   - ../../
 
+resources:
+  - canary-analysis.yaml
+
 replicas:
   - name: backend
     count: 1
