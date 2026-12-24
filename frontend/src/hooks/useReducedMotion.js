@@ -53,6 +53,11 @@ export function useReducedMotion() {
 
     const mediaQuery = window.matchMedia(QUERY);
 
+    // Guard against environments where matchMedia returns null.
+    if (!mediaQuery) {
+      return;
+    }
+
     // Set initial value.
     setPrefersReducedMotion(mediaQuery.matches);
 

@@ -324,4 +324,19 @@ h1 { font-size: clamp(1.9rem, 3vw, 2.15rem); }
     transition: none !important;
     transform: none !important;
   }
+
+  /* ── Chart components (issue #868) ───────────────────────────────────────
+   * Suppress redesign-layer transitions on chart elements so the reduced-
+   * motion preference is honoured even when redesign.css loads after globals.
+   */
+  .chart-slice,
+  .chart-bar,
+  .chart-line,
+  .chart-area,
+  .chart-point,
+  .chart-svg,
+  .chart-tooltip {
+    animation: none !important;
+    transition: none !important;
+  }
 }

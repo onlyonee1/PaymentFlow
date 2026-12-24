@@ -1,52 +1,27 @@
 import { useState, useEffect, useCallback, useId } from "react";
 import { useTranslation } from "react-i18next";
-import { useTheme } from "./_app";
 import PageHero from "../components/PageHero";
 import RequireAdmin from "../components/RequireAdmin";
 import {
   IconAlertTriangle,
-  IconTrendingUp,
   IconDownload,
   IconPrinter,
   IconCalendar,
-  IconPieChart,
-  IconBarChart2,
 } from "../components/Icons";
+import { LineChart } from "../components/LineChart";
+import { DonutChart } from "../components/DonutChart";
+import { BarChart } from "../components/BarChart";
 import {
   transformVolumeTrend,
   transformCategorySplit,
   transformClassComparison,
   formatChartCsv,
-  seriesVisual,
-  GRIDLINE_COLORS,
 } from "../utils/chartTransforms";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
-function SeriesMarker({ visual, x, y, size, ...props }) {
-  const markerProps = {
-    fill: visual.color,
-    stroke: "var(--bg-surface, #ffffff)",
-    strokeWidth: 1.5,
-    tabIndex: 0,
-    role: "button",
-    style: { cursor: "pointer", outline: "none" },
-    ...props,
-  };
-
-  if (visual.marker === "square") {
-    return <rect x={x - size} y={y - size} width={size * 2} height={size * 2} {...markerProps} />;
-  }
-  if (visual.marker === "triangle") {
-    return <path d={`M ${x} ${y - size} L ${x - size} ${y + size} L ${x + size} ${y + size} Z`} {...markerProps} />;
-  }
-  return <circle cx={x} cy={y} r={size} {...markerProps} />;
-}
-
 export default function AnalyticsPage() {
   const { t } = useTranslation();
-  const { dark } = useTheme();
-  const chartTheme = dark ? "dark" : "light";
   const [summary, setSummary] = useState(null);
   const [volumeTrendRaw, setVolumeTrendRaw] = useState([]);
   const [classCompletionRaw, setClassCompletionRaw] = useState([]);
@@ -134,9 +109,7 @@ export default function AnalyticsPage() {
 
   // Transformed Chart Data
   const volumeData = transformVolumeTrend(volumeTrendRaw, fiatRate, 640, 260, 45);
-  const categoryData = transformCategorySplit(categorySplitRaw, 130, 130, 95, 55, chartTheme);
-  const volumeSeries = [seriesVisual(chartTheme, 0), seriesVisual(chartTheme, 1)];
-  const classSeries = [seriesVisual(chartTheme, 2), seriesVisual(chartTheme, 3)];
+  const categoryData = transformCategorySplit(categorySplitRaw, 130, 130, 95, 55);
   const classData = transformClassComparison(classCompletionRaw);
 
   // CSV Export Handler
@@ -446,214 +419,28 @@ export default function AnalyticsPage() {
           <div className="chart-panel" role="region" aria-labelledby={lineChartId}>
             <div className="chart-header">
               <h2 id={lineChartId} className="chart-title">
-                <IconTrendingUp size={18} />
                 Payment Volume Over Time
               </h2>
-              <div style={{ display: "flex", gap: "0.35rem" }}>
-                {["daily", "weekly", "monthly"].map((p) => (
-                  <button
-                    key={p}
-                    onClick={() => setPeriod(p)}
-                    className={`btn btn-sm ${period === p ? "btn-primary" : "btn-ghost"}`}
-                    style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
-                  >
-                    {p.charAt(0).toUpperCase() + p.slice(1)}
-                  </button>
-                ))}
-              </div>
             </div>
-
-            <div className="legend" style={{ marginBottom: "0.5rem" }}>
-              <div className="legend-item">
-                <span className="legend-dot" style={{ background: volumeSeries[0].color }} />
-                <span>Volume (XLM)</span>
-              </div>
-              <div className="legend-item">
-                <span className="legend-dot" style={{ background: volumeSeries[1].color }} />
-                <span>Fiat Eqv ({fiatCurrency})</span>
-              </div>
-            </div>
-
-            {volumeData.isEmpty ? (
-              <div className="empty-chart-state">
-                <IconTrendingUp size={28} />
-                <span>No payment volume data in selected range</span>
-              </div>
-            ) : (
-              <div style={{ position: "relative", width: "100%", overflowX: "auto" }}>
-                <svg
-                  viewBox="0 0 640 260"
-                  width="100%"
-                  height="260"
-                  style={{ display: "block" }}
-                  aria-label="Line chart of daily/weekly payment volume in XLM and USD equivalent"
-                  role="img"
-                >
-                  <title>Payment Volume Trend</title>
-                  <desc>Shows volume trend over time in XLM and fiat currency</desc>
-
-                  {/* Horizontal grid lines */}
-                  {[0.25, 0.5, 0.75, 1].map((ratio) => {
-                    const y = 260 - 45 - ratio * (260 - 90);
-                    return (
-                      <g key={ratio}>
-                        <line x1="45" y1={y} x2="595" y2={y} stroke={GRIDLINE_COLORS[chartTheme]} strokeDasharray="3 3" />
-                        <text x="40" y={y + 4} textAnchor="end" fontSize="10" fill="var(--text-muted, #6b7280)">
-                          {(volumeData.maxAmount * ratio).toFixed(0)}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* Area fill for XLM */}
-                  <path d={volumeData.areaXlm} fill={volumeSeries[0].color} fillOpacity="0.12" />
-
-                  {/* XLM Polyline */}
-                  <polyline
-                    fill="none"
-                    stroke={volumeSeries[0].color}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeDasharray={volumeSeries[0].strokeDasharray}
-                    points={volumeData.pointsXlm}
-                  />
-
-                  {/* Fiat Polyline */}
-                  <polyline
-                    fill="none"
-                    stroke={volumeSeries[1].color}
-                    strokeWidth="2"
-                    strokeDasharray={volumeSeries[1].strokeDasharray}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    points={volumeData.pointsFiat}
-                  />
-
-                  {/* Interactive Points */}
-                  {volumeData.items.map((pt, idx) => (
-                    <g key={idx}>
-                      <SeriesMarker
-                        x={pt.x}
-                        y={pt.yXlm}
-                        size={4.5}
-                        visual={volumeSeries[0]}
-                        aria-label={`Date: ${pt.date}, XLM: ${pt.xlm}, Fiat: $${pt.fiat}`}
-                        onMouseEnter={() => setActivePoint(pt)}
-                        onFocus={() => setActivePoint(pt)}
-                      />
-                      <SeriesMarker
-                        x={pt.x}
-                        y={pt.yFiat}
-                        size={3.5}
-                        visual={volumeSeries[1]}
-                        aria-label={`Date: ${pt.date}, Fiat equivalent: $${pt.fiat}`}
-                        onMouseEnter={() => setActivePoint(pt)}
-                        onFocus={() => setActivePoint(pt)}
-                      />
-                      {/* X axis labels (sparse) */}
-                      {idx % Math.ceil(volumeData.items.length / 6) === 0 && (
-                        <text
-                          x={pt.x}
-                          y="245"
-                          textAnchor="middle"
-                          fontSize="10"
-                          fill="var(--text-muted, #6b7280)"
-                        >
-                          {pt.date.slice(5)}
-                        </text>
-                      )}
-                    </g>
-                  ))}
-                </svg>
-
-                {activePoint && (
-                  <div
-                    style={{
-                      position: "absolute",
-                      left: Math.min(activePoint.x, 500),
-                      top: 10,
-                      background: "rgba(17, 24, 39, 0.9)",
-                      color: "#fff",
-                      padding: "0.4rem 0.6rem",
-                      borderRadius: "6px",
-                      fontSize: "0.75rem",
-                      pointerEvents: "none",
-                      zIndex: 10,
-                    }}
-                  >
-                    <div><strong>{activePoint.date}</strong></div>
-                    <div>XLM: {activePoint.xlm} ({activePoint.count} txs)</div>
-                    <div>USD Eqv: ${activePoint.fiat}</div>
-                  </div>
-                )}
-              </div>
-            )}
+            <LineChart
+              volumeData={volumeData}
+              fiatCurrency={fiatCurrency}
+              period={period}
+              onSetPeriod={setPeriod}
+              activePoint={activePoint}
+              onSetActivePoint={setActivePoint}
+              titleId={lineChartId}
+            />
           </div>
 
           {/* 2. Donut/Pie Chart: Revenue Split by Fee Category */}
           <div className="chart-panel" role="region" aria-labelledby={pieChartId}>
             <div className="chart-header">
               <h2 id={pieChartId} className="chart-title">
-                <IconPieChart size={18} />
                 Revenue by Fee Category
               </h2>
             </div>
-
-            {categoryData.isEmpty ? (
-              <div className="empty-chart-state">
-                <IconPieChart size={28} />
-                <span>No fee category payments recorded</span>
-              </div>
-            ) : (
-              <div>
-                <svg
-                  viewBox="0 0 260 260"
-                  width="100%"
-                  height="210"
-                  aria-label="Donut chart showing revenue breakdown across fee categories"
-                  role="img"
-                >
-                  <title>Revenue by Category</title>
-                  {categoryData.items.map((slice, idx) => (
-                    <path
-                      key={idx}
-                      d={slice.path}
-                      fill={slice.color}
-                      stroke="var(--bg-surface, #ffffff)"
-                      strokeWidth="2"
-                      strokeDasharray={slice.strokeDasharray}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={`${slice.category}: ${slice.amount} XLM (${slice.percent}%)`}
-                      style={{ cursor: "pointer", transition: "opacity 0.15s ease" }}
-                    >
-                      <title>{`${slice.category}: ${slice.amount} XLM (${slice.percent}%)`}</title>
-                    </path>
-                  ))}
-                  <text x="130" y="125" textAnchor="middle" fontSize="11" fill="var(--text-muted, #6b7280)">
-                    Total
-                  </text>
-                  <text x="130" y="145" textAnchor="middle" fontSize="15" fontWeight="bold" fill="var(--text, #111827)">
-                    {categoryData.totalAmount.toLocaleString()}
-                  </text>
-                </svg>
-
-                <div className="legend" style={{ marginTop: "0.75rem", flexDirection: "column", gap: "0.4rem" }}>
-                  {categoryData.items.map((cat, idx) => (
-                    <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8125rem" }}>
-                      <div className="legend-item">
-                        <span className="legend-dot" style={{ background: cat.color }} />
-                        <span>{cat.category}</span>
-                      </div>
-                      <span style={{ fontWeight: 600 }}>
-                        {cat.amount.toLocaleString()} XLM ({cat.percent}%)
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
+            <DonutChart categoryData={categoryData} titleId={pieChartId} />
           </div>
         </div>
 
@@ -661,100 +448,10 @@ export default function AnalyticsPage() {
         <div className="chart-panel" role="region" aria-labelledby={barChartId}>
           <div className="chart-header">
             <h2 id={barChartId} className="chart-title">
-              <IconBarChart2 size={18} />
               Collected vs Outstanding by Grade / Class
             </h2>
-            <div className="legend">
-              <div className="legend-item">
-                <span className="legend-dot" style={{ background: classSeries[0].color }} />
-                <span>Collected (Paid)</span>
-              </div>
-              <div className="legend-item">
-                <span className="legend-dot" style={{ background: classSeries[1].color }} />
-                <span>Outstanding (Unpaid)</span>
-              </div>
-            </div>
           </div>
-
-          {classData.isEmpty ? (
-            <div className="empty-chart-state">
-              <IconBarChart2 size={28} />
-              <span>No class breakdown data available</span>
-            </div>
-          ) : (
-            <div style={{ width: "100%", overflowX: "auto" }}>
-              <svg
-                viewBox={`0 0 ${Math.max(classData.items.length * 90, 600)} 240`}
-                width="100%"
-                height="240"
-                role="img"
-                aria-label="Bar chart comparing collected fees vs outstanding balances across school classes"
-              >
-                <title>Collected vs Outstanding per Class</title>
-                {/* Baseline */}
-                <line x1="30" y1="200" x2={Math.max(classData.items.length * 90, 600) - 20} y2="200" stroke={GRIDLINE_COLORS[chartTheme]} />
-
-                {classData.items.map((c, idx) => {
-                  const x = 50 + idx * 85;
-                  const barWidth = 24;
-                  const collectedH = (c.collected / classData.maxVal) * 160;
-                  const outstandingH = (c.outstanding / classData.maxVal) * 160;
-
-                  return (
-                    <g key={idx}>
-                      {/* Collected Bar */}
-                      <rect
-                        x={x}
-                        y={200 - collectedH}
-                        width={barWidth}
-                        height={collectedH}
-                        fill={classSeries[0].color}
-                        stroke="var(--bg-surface, #ffffff)"
-                        strokeDasharray={classSeries[0].strokeDasharray}
-                        strokeWidth="1"
-                        rx="3"
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`${c.className} Collected: ${c.collected}`}
-                      >
-                        <title>{`${c.className} Collected: ${c.collected}`}</title>
-                      </rect>
-
-                      {/* Outstanding Bar */}
-                      <rect
-                        x={x + barWidth + 4}
-                        y={200 - outstandingH}
-                        width={barWidth}
-                        height={outstandingH}
-                        fill={classSeries[1].color}
-                        stroke="var(--bg-surface, #ffffff)"
-                        strokeDasharray={classSeries[1].strokeDasharray}
-                        strokeWidth="1"
-                        rx="3"
-                        tabIndex={0}
-                        role="button"
-                        aria-label={`${c.className} Outstanding: ${c.outstanding}`}
-                      >
-                        <title>{`${c.className} Outstanding: ${c.outstanding}`}</title>
-                      </rect>
-
-                      {/* Class Label */}
-                      <text
-                        x={x + barWidth}
-                        y="220"
-                        textAnchor="middle"
-                        fontSize="11"
-                        fontWeight="500"
-                        fill="var(--text, #111827)"
-                      >
-                        {c.className}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-          )}
+          <BarChart classData={classData} titleId={barChartId} />
         </div>
       </div>
     </RequireAdmin>

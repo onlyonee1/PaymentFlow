@@ -1946,6 +1946,40 @@ html.dark textarea::placeholder { color: var(--text-subtle); }
   .sync-spin {
     animation: none !important;
   }
+
+  /* ── Chart SVG elements (issue #868) ─────────────────────────────────────
+   * Suppress any CSS transitions on interactive chart elements.
+   * JS-driven animation is handled by the chart components themselves via
+   * useReducedMotion — these rules cover the CSS transition layer.
+   */
+
+  /* Donut/pie slice hover transitions */
+  .chart-slice {
+    transition: none !important;
+  }
+
+  /* Bar chart rect hover transitions */
+  .chart-bar {
+    transition: none !important;
+  }
+
+  /* Line/area chart element transitions */
+  .chart-line,
+  .chart-area,
+  .chart-point {
+    transition: none !important;
+  }
+
+  /* Full-chart SVG container transitions */
+  .chart-svg {
+    transition: none !important;
+  }
+
+  /* Chart tooltip fade-in */
+  .chart-tooltip {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* ── RTL Layout Scaffolding (Issue #603) ────────────────────────────────── */

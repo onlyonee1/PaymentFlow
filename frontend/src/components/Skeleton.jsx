@@ -1,29 +1,17 @@
 /**
- * Reusable skeleton loading components (issue #13).
+ * Reusable skeleton loading components (issue #13, updated for issue #868).
  *
  * All skeletons use the `skeleton-block` CSS class defined in globals.css,
  * which provides a pulse animation that is automatically suppressed for users
  * who have `prefers-reduced-motion: reduce` set in their OS/browser.
  *
- * At runtime, a JS media-query check is also performed so that components
- * rendered server-side (where CSS media queries are not evaluated) still
- * honour the user preference once hydrated.
+ * The shared useReducedMotion hook (hooks/useReducedMotion.js) is used here
+ * so that the skeleton responds reactively to OS-level preference changes at
+ * runtime — unlike the previous useMemo-based snapshot which only captured
+ * the value at mount and never updated.
  */
 
-import { useMemo } from "react";
-
-/**
- * Detect whether the user prefers reduced motion.
- * Returns false in SSR environments where `window` is not available.
- */
-function useReducedMotion() {
-  return useMemo(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }, []);
-}
+import { useReducedMotion } from "../hooks/useReducedMotion";
 
 // ─── Primitive block ─────────────────────────────────────────────────────────
 
