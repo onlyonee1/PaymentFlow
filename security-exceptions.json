@@ -128,6 +128,60 @@
       "file": "tests/loadsim/horizonPollLoadModel.test.js",
       "line": 12,
       "reason": "Test description string in a test() call; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "backend/src/middleware/rateLimiter.js",
+      "line": 195,
+      "reason": "Inline code comment describing rate-limiter keying fallback for requests without school context; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "deploy/sentinel-compose-deltas.md",
+      "line": 54,
+      "reason": "Documentation prose about Sentinel failover behaviour in Compose vs production; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "docker-compose.sentinel.yml",
+      "line": 30,
+      "reason": "Inline comment explaining why min-replicas flags are set — prose about write refusal when replicas are down; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "docs/accessibility-testing.md",
+      "line": 78,
+      "reason": "Accessibility testing checklist prose about focus-ring verification; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "docs/accessibility-testing.md",
+      "line": 187,
+      "reason": "Accessibility testing documentation about keyboard and screen-reader passes; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "docs/api-spec.md",
+      "line": 463,
+      "reason": "API documentation prose describing the school wallet address field; not a mnemonic phrase (line number shifted after PR merges)."
+    },
+    {
+      "type": "mnemonic",
+      "file": "docs/contract-interface-versioning.md",
+      "line": 263,
+      "reason": "Documentation prose describing validation script output on failure; not a mnemonic phrase."
+    },
+    {
+      "type": "mnemonic",
+      "file": "tests/contractFixtureAccounts.test.js",
+      "line": 69,
+      "reason": "Test comment describing manifest update steps during the rotation window; not a mnemonic phrase."
+    },
+    {
+      "type": "stellar-secret",
+      "file": "tests/promtailScrubbing.test.js",
+      "line": 159,
+      "reason": "Synthetic test fixture used to exercise the Stellar secret key redaction logic in Promtail scrubbing tests — structurally valid but non-existent keypair committed intentionally to verify the redactor works."
     }
   ]
 }
