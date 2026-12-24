@@ -11,46 +11,125 @@ This document is the integration contract for payment lifecycle states. PaymentF
 
 They are intentionally separate. A payment can have `status: SUCCESS` while its confirmation state is still `detected`, `pending`, `confirmed`, or `finalized`; a suspicious payment can retain `status: SUCCESS` while its confirmation state becomes `failed` and its legacy confirmation status becomes `failed`. Integrators should use the field that matches their decision.
 
-The canonical definitions are implemented in [`backend/src/constants/paymentStatus.js`](../backend/src/constants/paymentStatus.js) and [`backend/src/services/paymentConfirmationStateMachine.js`](../backend/src/services/paymentConfirmationStateMachine.js). The transition behavior is covered by [`backend/tests/paymentConfirmationStateMachine.test.js`](../backend/tests/paymentConfirmationStateMachine.test.js), [`tests/paymentModelTransition.test.js`](../tests/paymentModelTransition.test.js), and [`tests/updatePaymentStatus.test.js`](../tests/updatePaymentStatus.test.js).
+The canonical definitions are implemented in [`backend/src/constants/paymentStatus.js`](../backend/src/constants/paymentStatus.js), [`backend/src/services/paymentTransitionService.js`](../backend/src/services/paymentTransitionService.js), [`backend/src/services/paymentConfirmationStateMachine.js`](../backend/src/services/paymentConfirmationStateMachine.js), [`backend/src/controllers/dispute.controller.js`](../backend/src/controllers/dispute.controller.js), and [`backend/src/services/underpaidReconciliationService.js`](../backend/src/services/underpaidReconciliationService.js). All diagrams below are maintained in-repo as plain-text Mermaid (`stateDiagram-v2`) source — never as opaque image binaries — so diffs remain reviewable in pull requests. See the [Test Coverage Appendix](#appendix-test-coverage-matrix) for the full state-to-test mapping.
 
-## State Diagram
+## State Diagrams
 
-### Business status
+### 1. Business status (`payment.status`)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING: new payment record
-    PENDING --> SUBMITTED: XDR submission begins
-    SUBMITTED --> SUCCESS: submission succeeds
-    SUBMITTED --> FAILED: submission or admin failure
-    PENDING --> FAILED: admin failure
-    SUCCESS --> DISPUTED: admin dispute
-    SUCCESS --> REFUNDED: admin refund
-    DISPUTED --> REFUNDED: admin resolves dispute
-    FAILED --> SUCCESS: audited admin correction
-    FAILED --> DISPUTED: audited admin escalation
+    [*] --> PENDING: Payment detected or intent matched (stellarService / paymentController)
+    [*] --> SUCCESS: Direct verified sync (stellarService)
+    [*] --> INVALID: Structural validation failure (stellarService)
+
+    PENDING --> SUBMITTED: XDR submission begins (stellarService / paymentController)
+    PENDING --> FAILED: Admin failure or permanent error (paymentTransitionService)
+
+    SUBMITTED --> SUCCESS: Ledger finality confirmed (stellarService.pollForLedgerInclusion)
+    SUBMITTED --> FAILED: FINALITY_TIMEOUT or TX_FAILED_ON_CHAIN (stellarService / paymentTransitionService)
+
+    SUCCESS --> DISPUTED: Dispute opened or admin status update (dispute.controller / paymentTransitionService)
+    SUCCESS --> REFUNDED: Admin refund completed (paymentAdminController / paymentTransitionService)
+    SUCCESS --> FAILED: Invalidation or reconciliation failure (paymentTransitionService)
+
+    DISPUTED --> REFUNDED: Dispute upheld / admin refund (dispute.controller / paymentTransitionService)
+    DISPUTED --> SUCCESS: Dispute rejected / balance restored (dispute.controller._syncPaymentStatus)
+    DISPUTED --> FAILED: Admin override failure (paymentTransitionService)
+
+    FAILED --> SUCCESS: Audited admin correction (paymentTransitionService, adminOverride)
+    FAILED --> DISPUTED: Audited admin escalation (paymentTransitionService, adminOverride)
+
     INVALID --> [*]
     REFUNDED --> [*]
 ```
 
 The poller and verification path may create a valid on-chain payment directly as `SUCCESS`; they do not have to persist the `PENDING -> SUBMITTED -> SUCCESS` submission path first.
 
-### On-chain confirmation and finality
+### 2. Dispute & student hold lifecycle (`Dispute.status` + `Student.disputeHold`)
 
-With the configured `CONFIRMATION_THRESHOLD` and `FINALIZATION_THRESHOLD`:
+Opening a dispute sets `Student.disputeHold = true` (which suppresses automated fee reminders in `reminderService.js`), moves the linked payment to `DISPUTED`, and excludes the payment from `student.totalPaid`. Transitioning between `open` and `under_review` is an idempotent no-op on `payment.status` because both map to `DISPUTED`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> detected: transaction observed or ledger unknown
-    detected --> pending: depth >= 1
-    pending --> confirmed: depth >= confirmation threshold
-    confirmed --> finalized: depth >= finalization threshold
-    detected --> confirmed: first observation already deep enough
-    detected --> finalized: first observation already finalized
-    pending --> finalized: poll skips intermediate depth
-    detected --> failed: suspicious or invalid signal
-    pending --> failed: suspicious or invalid signal
-    confirmed --> failed: suspicious signal after confirmation
+    [*] --> open: POST /api/disputes sets disputeHold=true and syncs payment to DISPUTED (dispute.controller.flagDispute)
+
+    open --> under_review: Admin starts review / payment sync no-op (dispute.controller.resolveDispute)
+    under_review --> open: Admin returns to open / payment sync no-op (dispute.controller.resolveDispute)
+
+    open --> resolved: Dispute upheld / payment synced to REFUNDED & hold lifted (dispute.controller.resolveDispute)
+    under_review --> resolved: Dispute upheld / payment synced to REFUNDED & hold lifted (dispute.controller.resolveDispute)
+
+    open --> rejected: Dispute denied / payment synced to SUCCESS & balance + reminders restored (dispute.controller.resolveDispute)
+    under_review --> rejected: Dispute denied / payment synced to SUCCESS & balance + reminders restored (dispute.controller.resolveDispute)
+
+    resolved --> open: Audited re-open / payment synced to DISPUTED & disputeHold=true (dispute.controller.resolveDispute)
+    rejected --> open: Audited re-open / payment synced to DISPUTED & disputeHold=true (dispute.controller.resolveDispute)
+```
+
+> **Hold suppression rule:** While `Student.disputeHold === true`, `reminderService.processReminders` skips the student (no email or SMS sent). When the last active dispute reaches a terminal state (`resolved` or `rejected`), `dispute.controller.js` lifts `disputeHold` (`holdLifted: true` in SSE/webhook payloads) and recalculates the student's balance via `studentBalanceUpdater.js`.
+
+### 3. Partial payment & underpaid reconciliation (`feeValidationStatus` + `underpaidReconciliation.status`)
+
+When a confirmed on-chain payment is less than the expected fee (or cumulative payments toward a student/plan remain below the fee), `stellarService.js` classifies `feeValidationStatus` as `partial` or `underpaid` while keeping `payment.status = SUCCESS`. Downstream partial-credit or refund resolution is tracked separately on `payment.underpaidReconciliation.status`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> fee_evaluated: Cumulative payment vs fee checked (stellarService.syncPaymentsForSchool)
+
+    fee_evaluated --> valid: Cumulative amount equals expected fee (stellarService)
+    fee_evaluated --> overpaid: Cumulative amount exceeds fee / excessAmount recorded (stellarService)
+    fee_evaluated --> partial: Cumulative amount < fee / underpaidReconciliation=pending (stellarService)
+    fee_evaluated --> underpaid: Single payment < expected fee / underpaidReconciliation=pending (stellarService)
+
+    state "Underpaid Reconciliation (underpaidReconciliation.status)" as recon {
+        [*] --> pending: Awaiting admin or payment-plan decision (stellarService)
+        pending --> partial_credited: Admin applies partial credit to student balance (underpaidReconciliationService.applyPartialCredit)
+        pending --> refund_initiated: Admin initiates return of underpaid funds (underpaidReconciliationService.initiateUnderpaidRefund)
+        refund_initiated --> refund_completed: On-chain refund txHash recorded (underpaidReconciliationService.completeUnderpaidRefund)
+        partial_credited --> [*]
+        refund_completed --> [*]
+    }
+
+    partial --> recon
+    underpaid --> recon
+```
+
+### 4. Payment intent & expired intent branch (`PaymentIntent.status`)
+
+Payment intents capture expected student fee memos before on-chain settlement. Expiry is bookkeeping only — if a parent submits a valid Stellar transaction after `expiresAt`, `stellarService.js` still matches the memo and credits the student's balance instead of dropping funds.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: POST /api/payments/intent creates memo & expiresAt (paymentController.createPaymentIntent)
+
+    pending --> completed: Matching payment confirmed & recorded (paymentTransitionService / stellarService)
+    pending --> expired: Clock passes expiresAt or scheduled sweep (paymentIntentModel / paymentController)
+    expired --> late_settlement: Valid on-chain tx arrives after expiry / payment still credited as SUCCESS (stellarService)
+    pending --> purged: MongoDB TTL index removes abandoned intent after PAYMENT_INTENT_TTL_SECONDS (MongoDB TTL / migration 006)
+    expired --> purged: MongoDB TTL index removes expired intent after PAYMENT_INTENT_TTL_SECONDS (MongoDB TTL / migration 006)
+
+    completed --> [*]
+    late_settlement --> [*]
+    purged --> [*]
+```
+
+### 5. On-chain confirmation and finality (`confirmationState`)
+
+With the configured `CONFIRMATION_THRESHOLD` and `FINALIZATION_THRESHOLD` (owned by `paymentConfirmationStateMachine.js` and driven by `stellarService.js` / `transactionPollingService.js`):
+
+```mermaid
+stateDiagram-v2
+    [*] --> detected: Transaction observed or ledger unknown (stellarService)
+    detected --> pending: Ledger depth >= 1 (paymentConfirmationStateMachine)
+    pending --> confirmed: Ledger depth >= CONFIRMATION_THRESHOLD (paymentConfirmationStateMachine)
+    confirmed --> finalized: Ledger depth >= FINALIZATION_THRESHOLD (paymentConfirmationStateMachine)
+    detected --> confirmed: First observation already >= CONFIRMATION_THRESHOLD (paymentConfirmationStateMachine)
+    detected --> finalized: First observation already >= FINALIZATION_THRESHOLD (paymentConfirmationStateMachine)
+    pending --> finalized: Poll skips intermediate depth (paymentConfirmationStateMachine)
+    detected --> failed: Suspicious or invalid signal (paymentConfirmationStateMachine)
+    pending --> failed: Suspicious or invalid signal (paymentConfirmationStateMachine)
+    confirmed --> failed: Suspicious signal after confirmation (paymentConfirmationStateMachine)
     finalized --> [*]
     failed --> [*]
 ```
@@ -102,12 +181,12 @@ The normal table is used by model saves without an admin override. The admin tab
 
 | From | Normal path | Admin path | Notes |
 | --- | --- | --- | --- |
-| `PENDING` | `FAILED` | `FAILED` | There is no reset to `PENDING`. |
-| `SUBMITTED` | `FAILED` | `FAILED` | Stuck submissions are re-queued without changing status. |
-| `SUCCESS` | `DISPUTED`, `REFUNDED` | `DISPUTED`, `REFUNDED` | Success is not terminal in the backend business state machine. |
-| `FAILED` | none | `SUCCESS`, `DISPUTED` | Corrections require explicit audit context. No direct refund or reset. |
-| `DISPUTED` | none | `REFUNDED` | Resolution through refund is admin-only. |
-| `REFUNDED` | none | none | Terminal. |
+| `PENDING` | `SUBMITTED`, `FAILED` | `SUBMITTED`, `FAILED` | There is no reset to `PENDING`. |
+| `SUBMITTED` | `SUCCESS`, `FAILED` | `SUCCESS`, `FAILED` | Ledger-finality polling advances `SUBMITTED` to `SUCCESS` or `FAILED`; stuck submissions are re-queued without changing status. |
+| `SUCCESS` | `DISPUTED`, `REFUNDED`, `FAILED` | `DISPUTED`, `REFUNDED`, `FAILED` | Success is not terminal in the backend business state machine. |
+| `FAILED` | none | `SUCCESS`, `DISPUTED` | Corrections require explicit audit context (`adminOverride: true`). No direct refund or reset. |
+| `DISPUTED` | none | `SUCCESS`, `REFUNDED`, `FAILED` | Dispute upheld -> `REFUNDED`; dispute rejected -> `SUCCESS` (restores student balance); all require `adminOverride: true`. |
+| `REFUNDED` | none | none | Terminal for normal payment status transitions (re-opening a resolved dispute updates payment status via `dispute.controller._syncPaymentStatus`). |
 | `INVALID` | none | none | Terminal; no recovery edge is defined. |
 
 A same-status save is a no-op. Any edge absent from the applicable table is invalid, even if the target value is a valid status. The model pre-save hook is the persistence backstop, so bypassing the controller does not make an unlisted edge valid.
@@ -241,18 +320,63 @@ Retrying a job is not the same as changing `FAILED` to `SUCCESS`. Only an authen
 
 ## Transition Event & Condition Reference
 
-| From | To | Triggering Event | Conditions | Side Effects |
-|------|----|-----------------|------------|-------------|
-| *(new record)* | `PENDING` | Payment intent created or transaction detected on-chain | Valid transaction hash; school wallet match | None |
-| `PENDING` | `SUBMITTED` | XDR submission initiated | Valid XDR available | `payment.pending` webhook |
-| `PENDING` | `FAILED` | Admin manually fails stuck payment | Admin auth + audit reason | `payment.failed` webhook; DLQ entry |
-| `SUBMITTED` | `SUCCESS` | Submission succeeds on Stellar network | Transaction confirmed on-chain within threshold | Balance updated; `payment.confirmed` webhook; receipt created; SSE event |
-| `SUBMITTED` | `FAILED` | Submission permanently fails | Permanent error code (bad auth, bad destination, etc.) | `payment.failed` webhook |
-| `SUCCESS` | `DISPUTED` | Admin opens dispute | Admin auth + dispute reason | Dispute record created; audit log |
-| `SUCCESS` | `REFUNDED` | Admin processes refund | Admin auth + refund reason | Refund record; balance adjusted; `payment.refunded` webhook |
-| `DISPUTED` | `REFUNDED` | Admin resolves dispute via refund | Admin auth + resolution notes | Refund record; `payment.refunded` webhook |
-| `FAILED` | `SUCCESS` | Admin corrects wrongly-failed payment | Admin auth + audit reason + `adminOverride: true` | Balance updated; audit log (correction noted) |
-| `FAILED` | `DISPUTED` | Admin escalates for investigation | Admin auth + audit reason + `adminOverride: true` | Dispute record; audit log |
+Every state transition below lists its exact trigger, **owning service**, preconditions, and side effects across all five lifecycle state machines.
+
+### Business status transitions (`payment.status`)
+
+| From | To | Triggering Event | Owning Service | Conditions | Side Effects |
+| --- | --- | --- | --- | --- | --- |
+| *(new record)* | `PENDING` | Payment intent matched or transaction detected on-chain | `stellarService.js` / `paymentController.js` | Valid transaction hash; school wallet match | None |
+| `PENDING` | `SUBMITTED` | XDR submission initiated | `stellarService.js` / `paymentController.js` | Valid signed XDR available | `payment.pending` webhook |
+| `PENDING` | `FAILED` | Admin manually fails stuck payment or permanent error | `paymentTransitionService.js` | Admin auth + audit reason (or permanent error code) | `payment.failed` webhook; DLQ entry; audit log |
+| `SUBMITTED` | `SUCCESS` | Ledger finality polling confirms inclusion | `stellarService.js` (`pollForLedgerInclusion`) / `paymentTransitionService.js` | Transaction confirmed on-chain within `FINALITY_POLL_TIMEOUT_MS` | Balance updated; `payment.confirmed` webhook; receipt created; SSE event; intent marked `completed` |
+| `SUBMITTED` | `FAILED` | Submission permanently fails or finality times out | `stellarService.js` / `paymentTransitionService.js` | `TX_FAILED_ON_CHAIN`, `FINALITY_TIMEOUT`, or `STELLAR_NETWORK_ERROR` | `payment.failed` webhook; `suspicionReason` recorded; audit log |
+| `SUCCESS` | `DISPUTED` | Dispute opened or admin marks payment disputed | `dispute.controller.js` / `paymentTransitionService.js` | Active payment in school; no duplicate active dispute | Dispute record created; `Student.disputeHold = true`; balance recalculated; audit log |
+| `SUCCESS` | `REFUNDED` | Admin processes refund | `paymentAdminController.js` / `paymentTransitionService.js` | Admin auth + two-operator review + refund reason | Refund record; balance adjusted; `payment.refunded` webhook; audit log |
+| `DISPUTED` | `REFUNDED` | Dispute resolved (`resolved`) or admin refunds | `dispute.controller.js` (`_syncPaymentStatus`) / `paymentTransitionService.js` | `adminOverride: true` + resolution notes | Hold lifted if no other open disputes; refund record; `payment.refunded` + `dispute.*` webhook |
+| `DISPUTED` | `SUCCESS` | Dispute denied (`rejected`) | `dispute.controller.js` (`_syncPaymentStatus`) | `adminOverride: true` + resolution notes | `Student.disputeHold` lifted; student `totalPaid`/`feePaid` restored via `studentBalanceUpdater.js` |
+| `DISPUTED` | `FAILED` | Admin invalidates disputed payment | `paymentTransitionService.js` | `adminOverride: true` + audit reason | Audit log; balance remains excluded |
+| `FAILED` | `SUCCESS` | Admin corrects wrongly-failed payment | `paymentTransitionService.js` | Admin auth + audit reason + `adminOverride: true` | Balance updated; audit log (correction noted) |
+| `FAILED` | `DISPUTED` | Admin escalates failed payment for investigation | `paymentTransitionService.js` | Admin auth + audit reason + `adminOverride: true` | Dispute record; audit log |
+
+### Dispute & hold transitions (`Dispute.status` & `Student.disputeHold`)
+
+| From | To | Triggering Event | Owning Service | Conditions | Side Effects |
+| --- | --- | --- | --- | --- | --- |
+| *(none)* | `open` | `POST /api/disputes` | `dispute.controller.js` (`flagDispute`) | Payment exists; no active `open`/`under_review` dispute | Sets `Student.disputeHold = true` (blocks `reminderService.js`); syncs payment to `DISPUTED`; emits `dispute.created` SSE/webhook |
+| `open` | `under_review` | Admin moves dispute into active review | `dispute.controller.js` (`resolveDispute`) | Authenticated admin + note | Idempotent no-op on `payment.status` (remains `DISPUTED`); `disputeHold` stays `true`; audit log |
+| `under_review` | `open` | Admin returns dispute to `open` | `dispute.controller.js` (`resolveDispute`) | Authenticated admin + note | Idempotent no-op on `payment.status` (remains `DISPUTED`); audit log |
+| `open` / `under_review` | `resolved` | Admin upholds dispute | `dispute.controller.js` (`resolveDispute`) | Authenticated admin + resolution note | Syncs payment to `REFUNDED`; lifts `Student.disputeHold`; recalculates balance; emits `dispute.resolved` (`holdLifted: true`) |
+| `open` / `under_review` | `rejected` | Admin rejects dispute | `dispute.controller.js` (`resolveDispute`) | Authenticated admin + resolution note | Syncs payment to `SUCCESS`; lifts `Student.disputeHold`; restores student balance & reminder eligibility |
+| `resolved` / `rejected` | `open` | Admin re-opens closed dispute with new evidence | `dispute.controller.js` (`resolveDispute`) | Authenticated admin + reason | Syncs payment to `DISPUTED`; re-enables `Student.disputeHold = true`; recalculates balance |
+
+### Partial payment & underpaid reconciliation transitions (`underpaidReconciliation.status`)
+
+| From | To | Triggering Event | Owning Service | Conditions | Side Effects |
+| --- | --- | --- | --- | --- | --- |
+| *(confirmed payment)* | `pending` (`feeValidationStatus: partial` or `underpaid`) | Cumulative or single payment below expected fee | `stellarService.js` (`validatePaymentAgainstFee` / `syncPaymentsForSchool`) | Payment confirmed on-chain with amount < fee (or active payment plan shortfall) | Records `feeValidationStatus` and initializes `underpaidReconciliation.status = 'pending'` |
+| `pending` | `partial_credited` | Admin applies partial credit | `underpaidReconciliationService.js` (`applyPartialCredit`) | Acquires `distributedLock` (`studentBalanceLockKey`); payment not already credited/refunded | Updates `appliedCredit`, `creditAppliedAt`, `creditAppliedBy`; credits student balance / payment plan instalment |
+| `pending` | `refund_initiated` | Admin initiates refund of underpaid transfer | `underpaidReconciliationService.js` (`initiateUnderpaidRefund`) | Payment in `pending` reconciliation state | Sets `refundInitiatedAt` and `refundNote` |
+| `refund_initiated` | `refund_completed` | On-chain refund confirmed | `underpaidReconciliationService.js` (`completeUnderpaidRefund`) | Valid `refundTxHash` recorded | Sets `refundTxHash` and `refundCompletedAt`; closes reconciliation branch |
+
+### Payment intent & expiry transitions (`PaymentIntent.status`)
+
+| From | To | Triggering Event | Owning Service | Conditions | Side Effects |
+| --- | --- | --- | --- | --- | --- |
+| *(none)* | `pending` | `POST /api/payments/intent` or `POST /api/payments/batch-intent` | `paymentController.js` | Valid student, amount within limits, unique school memo | Persists `PaymentIntent` with `expiresAt = now + PAYMENT_INTENT_TTL_MS` |
+| `pending` | `completed` | Matching payment confirmed on-chain | `paymentTransitionService.js` / `stellarService.js` | Transaction memo matches intent; payment transitions to `SUCCESS` | Marks intent `completed` atomically inside the payment transition transaction |
+| `pending` | `expired` | `expiresAt` elapsed without match | `paymentController.js` / `paymentIntentModel.js` | `now > expiresAt` | Bookkeeping only — late on-chain transactions matching the memo are still credited by `stellarService.js` |
+| `pending` / `expired` | *(purged)* | MongoDB TTL expiry (`createdAt` index) | MongoDB TTL monitor (`backend/migrations/006_add_payment_intent_ttl_index.js`) | Age exceeds `PAYMENT_INTENT_TTL_SECONDS` (default `86400`s) | Document automatically deleted to bound collection size |
+
+### On-chain confirmation & finality transitions (`confirmationState`)
+
+| From | To | Triggering Event | Owning Service | Conditions | Side Effects |
+| --- | --- | --- | --- | --- | --- |
+| *(none)* | `detected` | Transaction first observed on Horizon | `stellarService.js` / `paymentConfirmationStateMachine.js` | Transaction hash discovered | Sets `confirmationStatus = 'pending_confirmation'` |
+| `detected` | `pending` | Ledger depth reaches `>= 1` | `paymentConfirmationStateMachine.js` (via `transactionPollingService.js`) | `depth >= 1` and `< CONFIRMATION_THRESHOLD` | Retains `confirmationStatus = 'pending_confirmation'` |
+| `detected` / `pending` | `confirmed` | Ledger depth reaches `CONFIRMATION_THRESHOLD` | `paymentConfirmationStateMachine.js` | `depth >= CONFIRMATION_THRESHOLD` (default `2`) | Sets `confirmationStatus = 'confirmed'`; enables balance/receipt finality |
+| `detected` / `pending` / `confirmed` | `finalized` | Ledger depth reaches `FINALIZATION_THRESHOLD` | `paymentConfirmationStateMachine.js` | `depth >= FINALIZATION_THRESHOLD` (default `10`) | Terminal confirmation state; idempotent on re-poll |
+| `detected` / `pending` / `confirmed` | `failed` | Suspicious or invalid ledger signal | `paymentConfirmationStateMachine.js` | Reorg/invalid asset/suspicious multiplier flagged | Sets `confirmationStatus = 'failed'` (terminal); does not automatically overwrite `payment.status` |
 
 ---
 
@@ -341,19 +465,22 @@ For integrators building on the webhook API:
 - [ ] Do not assume `confirmationStatus: "confirmed"` implies `finalized`; use `confirmationState: "finalized"` for irreversibility decisions.
 - [ ] Use `X-StellarEduPay-Delivery-ID` for idempotency — the same event may be delivered more than once (at-least-once delivery).
 
-### Partial allocation and retries
+---
 
-For each school and student, rebuild balances from successful, non-suspicious,
-non-deleted payments and manual credits. Stellar confirmation processing
-uses confirmed payments only. Reserve amounts explicitly directed to a fee
-category first. Apply the remaining pool in ascending paymentDeadline order,
-undated fees last. Break ties by fee ID in binary string order. The current
-embedded fee schema uses category as its ID. Preserve the original display
-order. Cap each fee at its amount and retain excess at the student level.
+## Appendix: Test Coverage Matrix
 
-All sums use integer stroops or Decimal128. A conditional write advances the
-student's balanceRevision. A losing writer reads the ledger again and retries
-with bounded backoff. Transactional callers rely on MongoDB write-conflict
-retries. Replaying the same ledger cannot add money again. A manual credit
-and its payment marker commit in the same transaction, keyed by payment ID.
-A retry with the same amount returns the prior result.
+Every state machine branch and guard documented above is exercised by automated Jest suites in the repository:
+
+| State / Branch | Transitions & Invariants Covered | Test File(s) |
+| --- | --- | --- |
+| Business status model guard (`PENDING`, `SUBMITTED`, `SUCCESS`, `FAILED`, `DISPUTED`, `REFUNDED`) | Pre-save hook validation, allowed vs rejected transitions (`INVALID_TRANSITION`), no-op saves, `$locals.adminOverride` gate | [`tests/paymentModelTransition.test.js`](../tests/paymentModelTransition.test.js) |
+| `SUBMITTED` & ledger finality transitions | `SUBMITTED -> SUCCESS`, `SUBMITTED -> FAILED`, `PAYMENT_FAILURE_REASONS` (`FINALITY_TIMEOUT`, `TX_FAILED_ON_CHAIN`, `STELLAR_NETWORK_ERROR`), rejecting `SUBMITTED -> PENDING` / `DISPUTED` | [`tests/submittedStatusTransitions.test.js`](../tests/submittedStatusTransitions.test.js) |
+| Explicit payment transition service & admin updates | Transactional status transitions, audit logging on success/failure, `transitionByHash`, `PATCH` status updates, outbox `payment.saved` emission | [`tests/paymentTransitionService.test.js`](../tests/paymentTransitionService.test.js), [`tests/updatePaymentStatus.test.js`](../tests/updatePaymentStatus.test.js), [`tests/paymentSavedEvent.test.js`](../tests/paymentSavedEvent.test.js) |
+| `FAILED` admin recovery (`FAILED -> SUCCESS` / `DISPUTED`) | Audited admin override recovery from `FAILED` and rejection without override | [`backend/tests/issue1029-failedStatusRecovery.test.js`](../backend/tests/issue1029-failedStatusRecovery.test.js), [`backend/tests/issue1029-updatePaymentStatusFailedRecovery.test.js`](../backend/tests/issue1029-updatePaymentStatusFailedRecovery.test.js) |
+| Dispute lifecycle & payment status sync (`open`, `under_review`, `resolved`, `rejected`) | Dispute creation, valid/invalid transitions, `open <-> under_review` idempotent `_syncPaymentStatus` no-op, `resolved -> REFUNDED`, `rejected -> SUCCESS`, re-open -> `DISPUTED`, student balance sync, dispute metrics | [`tests/dispute.test.js`](../tests/dispute.test.js), [`tests/dispute-sync-noop.test.js`](../tests/dispute-sync-noop.test.js), [`backend/tests/issue1353-disputeStudentBalanceSync.test.js`](../backend/tests/issue1353-disputeStudentBalanceSync.test.js), [`tests/disputeMetrics.test.js`](../tests/disputeMetrics.test.js) |
+| Student dispute hold (`Student.disputeHold`) | Automated reminder suppression while `disputeHold: true`, eligibility when `false` or absent on legacy records | [`tests/disputeHold.test.js`](../tests/disputeHold.test.js) |
+| Partial payments & underpaid reconciliation (`partial`, `underpaid`, `partial_credited`, `refund_initiated`, `refund_completed`) | Cumulative fee evaluation (`partial` / `valid` / `overpaid`), partial credit consistency, txHash/ObjectId lookup in `underpaidReconciliationService`, payment-plan instalment credit | [`tests/partialPaymentStatus.test.js`](../tests/partialPaymentStatus.test.js), [`tests/partialCreditConsistency.test.js`](../tests/partialCreditConsistency.test.js), [`backend/tests/underpaidReconciliationService.test.js`](../backend/tests/underpaidReconciliationService.test.js), [`tests/underpaidReconciliationPaymentPlans.test.js`](../tests/underpaidReconciliationPaymentPlans.test.js) |
+| Overpayments & refund guards (`REFUNDED`, `overpaid`) | Overpayment classification, refund status transitions, double-spend refund prevention | [`tests/issues-903-overpayment.test.js`](../tests/issues-903-overpayment.test.js), [`backend/tests/issue1212-refundDoubleSpendGuard.test.js`](../backend/tests/issue1212-refundDoubleSpendGuard.test.js), [`backend/tests/issues-1429-1469-1470-1471-updateRefundStatus.test.js`](../backend/tests/issues-1429-1469-1470-1471-updateRefundStatus.test.js) |
+| Payment intent & expired intent TTL (`pending`, `completed`, `expired`) | `PaymentIntent` TTL index (`PAYMENT_INTENT_TTL_SECONDS`), migration `006` up/down, idempotency | [`tests/paymentIntentTTL.test.js`](../tests/paymentIntentTTL.test.js), [`tests/payment-idempotency.test.js`](../tests/payment-idempotency.test.js) |
+| On-chain confirmation & finality (`detected`, `pending`, `confirmed`, `finalized`, `failed`) | Monotonic progression, threshold skipping, idempotent re-poll, suspicious failure escape, cross-school collision safety | [`backend/tests/paymentConfirmationStateMachine.test.js`](../backend/tests/paymentConfirmationStateMachine.test.js), [`backend/tests/confirmationStateRepollAndCrossSchoolCollision.test.js`](../backend/tests/confirmationStateRepollAndCrossSchoolCollision.test.js), [`backend/tests/suspiciousPaymentMultiplier.test.js`](../backend/tests/suspiciousPaymentMultiplier.test.js) |
+| End-to-end payment lifecycle | Full verification, receipt generation, and payment-plan lifecycle flows | [`tests/e2e-payment-flow.test.js`](../tests/e2e-payment-flow.test.js), [`tests/issue-1174-payment-plan-lifecycle.test.js`](../tests/issue-1174-payment-plan-lifecycle.test.js), [`tests/issue-669-payment-receipts.test.js`](../tests/issue-669-payment-receipts.test.js) |

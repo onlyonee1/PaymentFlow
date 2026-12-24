@@ -1,8 +1,10 @@
 # Payment State Machine
 
-This document describes the canonical payment status transitions enforced by
+This document summarizes the canonical payment status transitions enforced by
 `backend/src/constants/paymentStatus.js` and
 `backend/src/models/paymentModel.js`.
+
+For the full lifecycle reference — including **dispute & student hold**, **partial/underpaid reconciliation**, **payment intent expiry**, **on-chain confirmation finality** Mermaid diagrams, owning services, and the complete test-coverage matrix — see [`docs/payment-lifecycle.md`](../payment-lifecycle.md). All diagrams are maintained in-repo as plain-text Mermaid source.
 
 The model-level guard rejects illegal status changes with `INVALID_TRANSITION`
 and returns a message of the form:
@@ -96,3 +98,5 @@ Examples of invalid transitions:
   [`tests/paymentModelTransition.test.js`](../../tests/paymentModelTransition.test.js)
 - Submitted and polling transitions:
   [`tests/submittedStatusTransitions.test.js`](../../tests/submittedStatusTransitions.test.js)
+- Dispute sync, holds, partial payments, and intent expiry:
+  see [`docs/payment-lifecycle.md#appendix-test-coverage-matrix`](../payment-lifecycle.md#appendix-test-coverage-matrix)
