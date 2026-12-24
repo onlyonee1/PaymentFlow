@@ -102,6 +102,17 @@ The UI must not expose data beyond what is necessary, and must enforce the corre
 
 ---
 
+## 8. Onboarding and Setup Flows
+
+Setup wizards should set clear expectations and protect work that has not been saved.
+
+- [ ] A persistent progress indicator identifies completed, current, and remaining steps.
+- [ ] Each step explains its purpose and required inputs before the user begins it.
+- [ ] Progress advances only after an explicit save, and the saved position is restored when the user returns.
+- [ ] Navigating away with unsaved step changes prompts for confirmation; keeping the current step is the safe default.
+
+---
+
 ## Examples
 
 ### ✅ Acceptable: Payment Confirmation Dialog

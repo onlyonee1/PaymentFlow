@@ -1,93 +1,44 @@
+/**
+ * @jest-environment jsdom
+ */
 'use strict';
 
+const React = require('react');
+const { fireEvent, render, screen, waitFor } = require('@testing-library/react');
+require('@testing-library/jest-dom');
+
 /**
- * Tests for the school onboarding wizard — issue #664
+ * Tests for the school onboarding wizard — issue #977
  *
  * Covers:
  *   - Onboarding state shape and defaults on the School model
- *   - PATCH /api/schools/:id/onboarding endpoint logic
+ *   - PATCH /api/schools/me/onboarding endpoint logic
  *   - Step validation (only 1–4 accepted)
  *   - Completion flag set when step 4 is reached
  *   - Dismissal (progress preserved, wizard re-openable)
  *   - Idempotency (re-patching the same step does not regress)
  *
- * Pure unit tests — no DB, no HTTP server.
+ * Controller and UI tests — no DB or HTTP server.
  */
 
 process.env.MONGO_URI  = 'mongodb://localhost:27017/test';
 process.env.JWT_SECRET = 'test-secret-onboarding-wizard-only';
 
-// ── Onboarding state helpers (mirror what the controller/service implements) ──
+jest.mock('../backend/src/models/schoolModel', () => ({ findOne: jest.fn() }));
+jest.mock('../backend/src/services/auditService', () => ({ logAudit: jest.fn() }));
 
-const ONBOARDING_STEPS = {
-  CONNECT_WALLET:      1,
-  CREATE_FEE_STRUCTURE: 2,
-  ADD_STUDENTS:        3,
-  TEST_PAYMENT:        4,
-};
-const TOTAL_STEPS = Object.keys(ONBOARDING_STEPS).length;
-
-/**
- * Returns the default onboarding state for a newly-created school —
- * mirrors the schoolModel defaults.
- */
-function defaultOnboardingState() {
-  return {
-    onboardingComplete:  false,
-    onboardingStep:      0,
-    onboardingDismissed: false,
-  };
-}
-
-/**
- * Applies a PATCH /api/schools/:id/onboarding payload and returns the
- * updated onboarding state.  Mirrors the controller logic.
- *
- * @param {object} current   - Current school onboarding state
- * @param {object} patch     - Request body { step?, dismissed? }
- * @returns {{ state: object, error: string|null }}
- */
-function applyOnboardingPatch(current, patch) {
-  const { step, dismissed } = patch;
-
-  if (step !== undefined) {
-    if (!Number.isInteger(step) || step < 1 || step > TOTAL_STEPS) {
-      return {
-        state: current,
-        error: `step must be an integer between 1 and ${TOTAL_STEPS}`,
-      };
-    }
-    // Never regress the step (idempotent)
-    const nextStep = Math.max(current.onboardingStep, step);
-    const complete = nextStep >= TOTAL_STEPS;
-    return {
-      state: {
-        ...current,
-        onboardingStep:     nextStep,
-        onboardingComplete: complete,
-        // Completing the wizard always un-dismisses it (shows "You're ready!")
-        onboardingDismissed: complete ? false : current.onboardingDismissed,
-      },
-      error: null,
-    };
-  }
-
-  if (dismissed !== undefined) {
-    if (typeof dismissed !== 'boolean') {
-      return { state: current, error: 'dismissed must be a boolean' };
-    }
-    return {
-      state: { ...current, onboardingDismissed: dismissed },
-      error: null,
-    };
-  }
-
-  return { state: current, error: 'At least one of step or dismissed is required' };
-}
+const {
+  TOTAL_ONBOARDING_STEPS: TOTAL_STEPS,
+  defaultOnboardingState,
+  applyOnboardingPatch,
+} = require('../backend/src/services/onboardingProgress');
+const School = require('../backend/src/models/schoolModel');
+const { updateOnboardingProgress } = require('../backend/src/controllers/schoolController');
+const OnboardingWizard = require('../frontend/src/components/OnboardingWizard').default;
 
 // ── Default state ─────────────────────────────────────────────────────────────
 
-describe('onboarding wizard — default state (#664)', () => {
+describe('onboarding wizard — default state (#977)', () => {
   it('new school starts with onboardingComplete false', () => {
     expect(defaultOnboardingState().onboardingComplete).toBe(false);
   });
@@ -109,7 +60,7 @@ describe('onboarding wizard — default state (#664)', () => {
 
 // ── Step progression ──────────────────────────────────────────────────────────
 
-describe('onboarding wizard — step progression (#664)', () => {
+describe('onboarding wizard — step progression (#977)', () => {
   it('advances from step 0 to step 1 (Connect Wallet)', () => {
     const { state, error } = applyOnboardingPatch(defaultOnboardingState(), { step: 1 });
     expect(error).toBeNull();
@@ -149,7 +100,7 @@ describe('onboarding wizard — step progression (#664)', () => {
 
 // ── Validation ────────────────────────────────────────────────────────────────
 
-describe('onboarding wizard — step validation (#664)', () => {
+describe('onboarding wizard — step validation (#977)', () => {
   it('rejects step 0 (not a valid step)', () => {
     const { error } = applyOnboardingPatch(defaultOnboardingState(), { step: 0 });
     expect(error).toMatch(/between 1 and 4/);
@@ -178,7 +129,7 @@ describe('onboarding wizard — step validation (#664)', () => {
 
 // ── Idempotency ───────────────────────────────────────────────────────────────
 
-describe('onboarding wizard — idempotency (#664)', () => {
+describe('onboarding wizard — idempotency (#977)', () => {
   it('re-patching the same step is a no-op (step does not regress)', () => {
     let state = { onboardingStep: 3, onboardingComplete: false, onboardingDismissed: false };
     ({ state } = applyOnboardingPatch(state, { step: 3 }));
@@ -194,7 +145,7 @@ describe('onboarding wizard — idempotency (#664)', () => {
 
 // ── Dismissal ─────────────────────────────────────────────────────────────────
 
-describe('onboarding wizard — dismissal (#664)', () => {
+describe('onboarding wizard — dismissal (#977)', () => {
   it('wizard can be dismissed at any step (progress is preserved)', () => {
     const current = { onboardingStep: 2, onboardingComplete: false, onboardingDismissed: false };
     const { state, error } = applyOnboardingPatch(current, { dismissed: true });
@@ -225,7 +176,7 @@ describe('onboarding wizard — dismissal (#664)', () => {
 
 // ── Completion ────────────────────────────────────────────────────────────────
 
-describe('onboarding wizard — completion (#664)', () => {
+describe('onboarding wizard — completion (#977)', () => {
   it('completed school does not show wizard on login', () => {
     const school = { onboardingComplete: true, onboardingStep: 4, onboardingDismissed: false };
     const shouldShowWizard = !school.onboardingComplete;
@@ -240,57 +191,138 @@ describe('onboarding wizard — completion (#664)', () => {
   });
 });
 
-// ── PATCH /api/schools/:id/onboarding contract ───────────────────────────────
+describe('PATCH /api/schools/me/onboarding controller (#977)', () => {
+  let school;
+  let res;
+  let next;
 
-describe('PATCH /api/schools/:id/onboarding — HTTP contract (#664)', () => {
-  /**
-   * Simulates the Express controller: validates input, calls applyOnboardingPatch,
-   * and returns the HTTP response shape.
-   */
-  function handleOnboardingPatch(schoolId, body, currentSchool) {
-    if (!currentSchool) {
-      return { status: 404, body: { error: 'School not found', code: 'SCHOOL_NOT_FOUND' } };
-    }
-    const { state, error } = applyOnboardingPatch(
-      {
-        onboardingStep:     currentSchool.onboardingStep,
-        onboardingComplete: currentSchool.onboardingComplete,
-        onboardingDismissed: currentSchool.onboardingDismissed,
-      },
-      body,
+  beforeEach(() => {
+    jest.clearAllMocks();
+    school = {
+      schoolId: 'SCH1',
+      ...defaultOnboardingState(),
+      save: jest.fn().mockResolvedValue(undefined),
+    };
+    School.findOne.mockResolvedValue(school);
+    res = {
+      status: jest.fn().mockReturnThis(),
+      json: jest.fn(),
+    };
+    next = jest.fn();
+  });
+
+  it('persists and returns updated progress for the authenticated school', async () => {
+    await updateOnboardingProgress(
+      { schoolId: 'SCH1', body: { step: 1 } },
+      res,
+      next,
     );
-    if (error) {
-      return { status: 400, body: { error, code: 'VALIDATION_ERROR' } };
+
+    expect(school.save).toHaveBeenCalledTimes(1);
+    expect(res.json).toHaveBeenCalledWith({
+      onboardingStep: 1,
+      onboardingComplete: false,
+      onboardingDismissed: false,
+    });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid progress without persisting it', async () => {
+    await updateOnboardingProgress(
+      { schoolId: 'SCH1', body: { step: 99 } },
+      res,
+      next,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    expect(school.save).not.toHaveBeenCalled();
+  });
+
+  it('passes a missing authenticated school to the error handler', async () => {
+    School.findOne.mockResolvedValue(null);
+
+    await updateOnboardingProgress(
+      { schoolId: 'MISSING', body: { step: 1 } },
+      res,
+      next,
+    );
+
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ code: 'NOT_FOUND' }));
+    expect(res.json).not.toHaveBeenCalled();
+  });
+});
+
+function StatefulWizard({ initialProgress = defaultOnboardingState(), onSaveStep = async () => true, onDismiss = jest.fn() }) {
+  const [progress, setProgress] = React.useState(initialProgress);
+
+  async function saveStep(step) {
+    const saved = await onSaveStep(step);
+    if (saved !== false) {
+      setProgress((current) => applyOnboardingPatch(current, { step }).state);
     }
-    // Simulate saved school returned
-    const updated = { ...currentSchool, ...state };
-    return { status: 200, body: { school: updated } };
+    return saved;
   }
 
-  it('returns 200 with updated school when step is valid', () => {
-    const school = { schoolId: 'SCH1', ...defaultOnboardingState() };
-    const res = handleOnboardingPatch('SCH1', { step: 1 }, school);
-    expect(res.status).toBe(200);
-    expect(res.body.school.onboardingStep).toBe(1);
+  return React.createElement(OnboardingWizard, {
+    progress,
+    onSaveStep: saveStep,
+    onDismiss,
+    onResume: jest.fn(),
+  });
+}
+
+describe('onboarding wizard progress UI', () => {
+  it('keeps the saved progress indicator visible while setup is dismissed', () => {
+    render(React.createElement(StatefulWizard, {
+      initialProgress: {
+        ...defaultOnboardingState(),
+        onboardingStep: 1,
+        onboardingDismissed: true,
+      },
+    }));
+
+    expect(screen.getByTestId('onboarding-step-1')).toHaveAttribute('data-state', 'completed');
+    expect(screen.getByTestId('onboarding-step-2')).toHaveAttribute('data-state', 'current');
+    expect(screen.getByTestId('onboarding-step-3')).toHaveAttribute('data-state', 'remaining');
+    expect(screen.getByTestId('onboarding-step-4')).toHaveAttribute('data-state', 'remaining');
   });
 
-  it('returns 400 when step is out of range', () => {
-    const school = { schoolId: 'SCH1', ...defaultOnboardingState() };
-    const res = handleOnboardingPatch('SCH1', { step: 99 }, school);
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe('VALIDATION_ERROR');
+  it('renders completed, current, and remaining steps after an explicit save', async () => {
+    const saveStep = jest.fn().mockResolvedValue(true);
+    render(React.createElement(StatefulWizard, { onSaveStep: saveStep }));
+
+    expect(screen.getByTestId('onboarding-step-1')).toHaveAttribute('data-state', 'current');
+    expect(screen.getByTestId('onboarding-step-2')).toHaveAttribute('data-state', 'remaining');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'onboarding.markComplete' }));
+    expect(saveStep).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.saveProgress' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'onboarding.feesTitle' })).toBeInTheDocument();
+    });
+    expect(saveStep).toHaveBeenCalledWith(1);
+    expect(screen.getByTestId('onboarding-step-1')).toHaveAttribute('data-state', 'completed');
+    expect(screen.getByTestId('onboarding-step-2')).toHaveAttribute('data-state', 'current');
+    expect(screen.getByTestId('onboarding-step-3')).toHaveAttribute('data-state', 'remaining');
+    expect(screen.getByTestId('onboarding-step-4')).toHaveAttribute('data-state', 'remaining');
   });
 
-  it('returns 404 when school does not exist', () => {
-    const res = handleOnboardingPatch('MISSING', { step: 1 }, null);
-    expect(res.status).toBe(404);
-    expect(res.body.code).toBe('SCHOOL_NOT_FOUND');
-  });
+  it('protects unsaved changes and makes keeping the current step safe', () => {
+    const onDismiss = jest.fn();
+    render(React.createElement(StatefulWizard, { onDismiss }));
 
-  it('returns 200 with onboardingComplete true after step 4', () => {
-    const school = { schoolId: 'SCH1', onboardingStep: 3, onboardingComplete: false, onboardingDismissed: false };
-    const res = handleOnboardingPatch('SCH1', { step: 4 }, school);
-    expect(res.status).toBe(200);
-    expect(res.body.school.onboardingComplete).toBe(true);
+    const checkbox = screen.getByRole('checkbox', { name: 'onboarding.markComplete' });
+    fireEvent.click(checkbox);
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.hide' }));
+    expect(screen.getByText('onboarding.discardTitle')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'onboarding.keepEditing' }));
+
+    expect(onDismiss).not.toHaveBeenCalled();
+    expect(checkbox).toBeChecked();
   });
 });

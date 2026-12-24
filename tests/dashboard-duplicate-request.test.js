@@ -66,6 +66,9 @@ jest.mock('../frontend/src/hooks/usePaymentEvents', () => ({
 // ── Shared API defaults ───────────────────────────────────────────────────────
 
 function setupApiDefaults() {
+  api.getOnboardingProgress.mockResolvedValue({
+    data: { onboardingStep: 0, onboardingComplete: false, onboardingDismissed: false },
+  });
   api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
   api.getPaymentSummary.mockResolvedValue({
     data: { totalStudents: 5, paidCount: 3, unpaidCount: 2, totalXlmCollected: 100 },

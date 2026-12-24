@@ -11,6 +11,7 @@ const { validateWebhookUrl } = require('../utils/validateWebhookUrl');
 const schoolCache = require('../services/schoolCacheInvalidator');
 const { isSupportedCurrency } = require('../services/currencyConversionService');
 const { normalizeSchoolSlug, isValidSchoolSlug, suggestSchoolSlugs } = require('../utils/schoolSlug');
+const { applyOnboardingPatch } = require('../services/onboardingProgress');
 
 async function duplicateSchoolError(err, slug, timezone) {
   const isSlugConflict = err.keyPattern?.slug === 1 ||
@@ -160,6 +161,9 @@ async function getAllSchools(req, res, next) {
       jwtSecret: 0,
       webhookSecret: 0,
       internalNotes: 0,
+      onboardingStep: 0,
+      onboardingComplete: 0,
+      onboardingDismissed: 0,
     }).sort({ name: 1 }).lean();
     res.json(schools);
   } catch (err) {
@@ -179,6 +183,9 @@ async function getSchool(req, res, next) {
       internalNotes: 0,
       mfaSecret: 0,
       mfaBackupCodes: 0,
+      onboardingStep: 0,
+      onboardingComplete: 0,
+      onboardingDismissed: 0,
     }).lean();
     if (!school) {
       const e = new Error('School not found');
@@ -186,6 +193,73 @@ async function getSchool(req, res, next) {
       return next(e);
     }
     withVersion(res, school).json(school);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getOnboardingProgress(req, res, next) {
+  try {
+    const school = await School.findOne(
+      { schoolId: req.schoolId, isActive: true },
+      { onboardingStep: 1, onboardingComplete: 1, onboardingDismissed: 1 },
+    ).lean();
+    if (!school) {
+      return next(Object.assign(new Error('School not found'), { code: 'NOT_FOUND' }));
+    }
+    res.json({
+      onboardingStep: school.onboardingStep || 0,
+      onboardingComplete: Boolean(school.onboardingComplete),
+      onboardingDismissed: Boolean(school.onboardingDismissed),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateOnboardingProgress(req, res, next) {
+  try {
+    const school = await School.findOne({ schoolId: req.schoolId, isActive: true });
+    if (!school) {
+      return next(Object.assign(new Error('School not found'), { code: 'NOT_FOUND' }));
+    }
+
+    const currentState = {
+      onboardingStep: school.onboardingStep || 0,
+      onboardingComplete: Boolean(school.onboardingComplete),
+      onboardingDismissed: Boolean(school.onboardingDismissed),
+    };
+    const { state, error } = applyOnboardingPatch(currentState, req.body || {});
+    if (error) {
+      return res.status(400).json({ error, code: 'VALIDATION_ERROR' });
+    }
+
+    Object.assign(school, state);
+    await school.save();
+
+    if (req.auditContext) {
+      await logAudit({
+        schoolId: school.schoolId,
+        action: 'onboarding_progress_update',
+        performedBy: req.auditContext.performedBy,
+        targetId: school.schoolId,
+        targetType: 'school',
+        details: {
+          onboardingStep: school.onboardingStep,
+          onboardingComplete: school.onboardingComplete,
+          onboardingDismissed: school.onboardingDismissed,
+        },
+        result: 'success',
+        ipAddress: req.auditContext.ipAddress,
+        userAgent: req.auditContext.userAgent,
+      });
+    }
+
+    res.json({
+      onboardingStep: school.onboardingStep,
+      onboardingComplete: school.onboardingComplete,
+      onboardingDismissed: school.onboardingDismissed,
+    });
   } catch (err) {
     next(err);
   }
@@ -785,4 +859,4 @@ async function clearSchoolSetting(req, res, next) {
   }
 }
 
-module.exports = { createSchool, getAllSchools, getSchool, updateSchool, rotateStellarAddress, rotateWebhookSecret, deactivateSchool, deactivateSchoolEndpoint, activateSchool, registerWebhook, getSchoolSettings, updateSchoolSettings, clearSchoolSetting };
+module.exports = { createSchool, getAllSchools, getSchool, getOnboardingProgress, updateOnboardingProgress, updateSchool, rotateStellarAddress, rotateWebhookSecret, deactivateSchool, deactivateSchoolEndpoint, activateSchool, registerWebhook, getSchoolSettings, updateSchoolSettings, clearSchoolSetting };

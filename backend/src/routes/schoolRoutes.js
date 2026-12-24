@@ -9,6 +9,8 @@ const {
   createSchool,
   getAllSchools,
   getSchool,
+  getOnboardingProgress,
+  updateOnboardingProgress,
   updateSchool,
   rotateStellarAddress,
   rotateWebhookSecret,
@@ -20,7 +22,7 @@ const {
   updateSchoolSettings,
   clearSchoolSetting,
 } = require('../controllers/schoolController');
-const { requireAdminAuth } = require('../middleware/auth');
+const { requireAdminAuth, requireSchoolAuth } = require('../middleware/auth');
 const { auditContext } = require('../middleware/auditContext');
 
 // Public read endpoints
@@ -208,7 +210,65 @@ const { auditContext } = require('../middleware/auditContext');
  *       401:
  *         description: Unauthorized
  */
+/**
+ * @swagger
+ * /api/schools/me/onboarding:
+ *   get:
+ *     summary: Get the authenticated school's onboarding progress
+ *     operationId: getOnboardingProgress
+ *     tags:
+ *       - Schools
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Saved onboarding progress
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 onboardingStep:
+ *                   type: integer
+ *                   minimum: 0
+ *                   maximum: 4
+ *                 onboardingComplete:
+ *                   type: boolean
+ *                 onboardingDismissed:
+ *                   type: boolean
+ *       401:
+ *         description: Unauthorized
+ *   patch:
+ *     summary: Save onboarding progress for the authenticated school
+ *     operationId: updateOnboardingProgress
+ *     tags:
+ *       - Schools
+ *     security:
+ *       - BearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               step:
+ *                 type: integer
+ *                 minimum: 1
+ *                 maximum: 4
+ *               dismissed:
+ *                 type: boolean
+ *     responses:
+ *       200:
+ *         description: Updated onboarding progress
+ *       400:
+ *         description: Invalid onboarding progress
+ *       401:
+ *         description: Unauthorized
+ */
 router.get('/',                 getAllSchools);
+router.get('/me/onboarding', requireSchoolAuth(['owner']), auditContext, getOnboardingProgress);
+router.patch('/me/onboarding', requireSchoolAuth(['owner']), auditContext, updateOnboardingProgress);
 router.get('/:schoolSlug',        getSchool);
 
 // Only expose the fields used by public school pages and the sitemap.

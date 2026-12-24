@@ -143,6 +143,9 @@ beforeEach(() => {
   api.getStudents         = jest.fn().mockResolvedValue({ data: { students: [], total: 0 } });
   api.getStudent          = jest.fn().mockResolvedValue({ data: null });
   api.getSchool           = jest.fn().mockResolvedValue({ data: { name: 'Test School', classOptions: [] } });
+  api.getOnboardingProgress = jest.fn().mockResolvedValue({
+    data: { onboardingStep: 0, onboardingComplete: false, onboardingDismissed: false },
+  });
   api.getPaymentInstructions = jest.fn().mockResolvedValue({ data: null });
   api.getStudentPayments  = jest.fn().mockResolvedValue({ data: [] });
   api.getStudentBalance   = jest.fn().mockResolvedValue({ data: {} });

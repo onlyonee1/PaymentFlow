@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import SyncButton from "../components/SyncButton";
 import ErrorBoundary, { WidgetErrorBoundary } from "../components/ErrorBoundary";
 import StudentForm from "../components/StudentForm";
+import OnboardingWizard from "../components/OnboardingWizard";
 import PageHero, { StatCard } from "../components/PageHero";
 import SseDegradedBanner from "../components/SseDegradedBanner";
 import RequireAdmin from "../components/RequireAdmin";
@@ -29,6 +30,7 @@ import {
   loadDashboardSummary,
   loadDashboardSyncStatus,
 } from "../hooks/useDashboardLoader";
+import { getOnboardingProgress, updateOnboardingProgress, getSchool, getStudent } from "../services/api";
 
 const DEFAULT_PAGE_SIZE = 20;
 const OPTIMISTIC_STUDENT_FIELDS = ["name", "class", "parentEmail", "parentPhone", "reminderOptOut"];
@@ -51,6 +53,10 @@ function Dashboard() {
   const [summaryLoading, setSummaryLoading]   = useState(true);
   const [summaryError, setSummaryError]       = useState(null);
   const [summaryRetryable, setSummaryRetryable] = useState(false);
+  const [onboarding, setOnboarding] = useState(null);
+  const [onboardingLoading, setOnboardingLoading] = useState(true);
+  const [onboardingSaving, setOnboardingSaving] = useState(false);
+  const [onboardingError, setOnboardingError] = useState("");
   const [students, setStudents]               = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(true);
   const [studentsError, setStudentsError]     = useState(null);
@@ -66,6 +72,35 @@ function Dashboard() {
   const [editingStudent, setEditingStudent]   = useState(null);
   const [editingStudentData, setEditingStudentData] = useState(null);
   const [mutationToast, setMutationToast] = useState("");
+
+  async function fetchOnboarding() {
+    setOnboardingLoading(true);
+    setOnboardingError("");
+    try {
+      const { data } = await getOnboardingProgress({ signal: routeSignal });
+      setOnboarding(data);
+    } catch (err) {
+      if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
+      setOnboardingError(t("onboarding.loadFailed"));
+    } finally {
+      setOnboardingLoading(false);
+    }
+  }
+
+  async function saveOnboarding(update) {
+    setOnboardingSaving(true);
+    setOnboardingError("");
+    try {
+      const { data } = await updateOnboardingProgress(update);
+      setOnboarding(data);
+      return true;
+    } catch {
+      setOnboardingError(t("onboarding.saveFailed"));
+      return false;
+    } finally {
+      setOnboardingSaving(false);
+    }
+  }
 
   // Table density (compact / default / comfortable) — Issue #113
   const { density, setDensity } = useTableDensity();
@@ -184,6 +219,7 @@ function Dashboard() {
         setError(t("dashboard.failedToLoadSyncStatus"));
       });
     fetchSummary();
+    fetchOnboarding();
     loadSchoolClassOptions(getSchool, setClassOptions);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -499,6 +535,28 @@ function Dashboard() {
             <IconAlertTriangle size={16} />
             <span>{error}</span>
           </div>
+        )}
+
+        {onboardingLoading && (
+          <p role="status" style={{ marginBottom: "1.5rem" }}>{t("onboarding.loading")}</p>
+        )}
+        {onboardingError && !onboarding && (
+          <section className="card" role="alert" style={{ marginBottom: "1.5rem" }}>
+            <p>{onboardingError}</p>
+            <button type="button" className="btn btn-ghost" onClick={fetchOnboarding}>
+              {t("actions.retry")}
+            </button>
+          </section>
+        )}
+        {onboarding && (
+          <OnboardingWizard
+            progress={onboarding}
+            saving={onboardingSaving}
+            error={onboardingError}
+            onSaveStep={(step) => saveOnboarding({ step })}
+            onDismiss={() => saveOnboarding({ dismissed: true })}
+            onResume={() => saveOnboarding({ dismissed: false })}
+          />
         )}
 
         {summary?.studentQuota && (

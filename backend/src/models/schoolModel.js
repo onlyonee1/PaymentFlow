@@ -91,6 +91,15 @@ const schoolSchema = new mongoose.Schema(
      * e.g. "USD" for US schools, "PGK" for Papua New Guinea, "NGN" for Nigeria.
      */
     localCurrency:  { type: String, default: 'USD', uppercase: true, trim: true },
+    onboardingComplete: { type: Boolean, default: false },
+    onboardingStep: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 4,
+      validate: Number.isInteger,
+    },
+    onboardingDismissed: { type: Boolean, default: false },
     /**
      * School's timezone (IANA timezone identifier, e.g. "America/New_York", "Pacific/Port_Moresby").
      * Used for date grouping in reports and dashboard metrics.

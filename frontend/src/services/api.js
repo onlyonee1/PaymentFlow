@@ -209,6 +209,10 @@ export const deleteFeeAdjustmentRule = (id, schoolId) =>
 export const getSchool = (slug) => api.get(`/schools/${slug}`);
 export const updateSchool = (slug, data, version) =>
   api.patch(`/schools/${slug}`, data, versionHeaders(version));
+export const getOnboardingProgress = ({ signal } = {}) =>
+  api.get("/schools/me/onboarding", { signal });
+export const updateOnboardingProgress = (data) =>
+  api.patch("/schools/me/onboarding", data);
 export const updateFeeStructure = (className, data, version) =>
   api.put(`/fees/${encodeURIComponent(className)}`, data, versionHeaders(version));
 

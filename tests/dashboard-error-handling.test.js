@@ -28,6 +28,9 @@ jest.mock('../frontend/src/components/StudentForm', () => {
 describe('Dashboard Error Handling (#672)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    api.getOnboardingProgress.mockResolvedValue({
+      data: { onboardingStep: 0, onboardingComplete: false, onboardingDismissed: false },
+    });
   });
 
   // The Dashboard reports failures per data source rather than with one generic

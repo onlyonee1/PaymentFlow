@@ -215,6 +215,9 @@ describe('Dashboard.fetchStudents — stale request race condition', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    api.getOnboardingProgress.mockResolvedValue({
+      data: { onboardingStep: 0, onboardingComplete: false, onboardingDismissed: false },
+    });
     api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
     api.getPaymentSummary.mockResolvedValue({
       data: { totalStudents: 2, paidCount: 1, unpaidCount: 1, totalXlmCollected: 100 },
