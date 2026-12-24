@@ -1,15 +1,15 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import PageHero from "../components/PageHero";
 import { IconCheck, IconAlertTriangle, IconDownload, IconX } from "../components/Icons";
-import { bulkImportStudents, getStudentImportStatus } from "../services/api";
+import { bulkImportStudents } from "../services/api";
 
 // Required CSV columns — must match what the backend validates
 const REQUIRED_HEADERS = ["studentId", "name", "class"];
 
-// Match the server-side default from streamingCsvUpload.js (CSV_MAX_SIZE_BYTES, default 10 MB)
+// Match the server-side default from streamingCsvUpload.js (CSV_MAX_SIZE_BYTES, default 5 MB)
 const MAX_FILE_SIZE = parseInt(
-  process.env.NEXT_PUBLIC_CSV_MAX_SIZE_BYTES || "10485760",
+  process.env.NEXT_PUBLIC_CSV_MAX_SIZE_BYTES || "5242880",
   10
 );
 
@@ -47,14 +47,16 @@ export default function BulkImportPage() {
   const [headerError, setHeaderError] = useState(null);
   const [sizeError, setSizeError]     = useState(null);
   const [uploading, setUploading]     = useState(false);
-  const [processing, setProcessing] = useState(false);
   const [progress, setProgress]       = useState(0);
   const [result, setResult]           = useState(null);
   const [uploadError, setUploadError] = useState(null);
   const [parsedRows, setParsedRows]   = useState([]);
 
+  const [filterCode, setFilterCode]           = useState('');
+  const [focusedErrorIdx, setFocusedErrorIdx] = useState(-1);
+  const errorRowRefs = useRef([]);
+
   const abortRef    = useRef(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
   const fileInputRef = useRef(null);
 
   // ── File validation ────────────────────────────────────────────────────────
@@ -111,8 +113,10 @@ export default function BulkImportPage() {
       setParsedRows(rows);
       setFile(f);
     };
-    reader.onerror = () => setHeaderError("Could not read CSV file.");
-    reader.readAsText(f);
+    // Read first 64 KB — enough to parse headers and a reasonable chunk of rows
+    reader.readAsText(f.slice(0, 65536));
+    // Keep a reference to the full file for the actual upload
+    setFile(f);
   }, []);
 
   // ── Drag & drop ────────────────────────────────────────────────────────────
@@ -126,11 +130,10 @@ export default function BulkImportPage() {
     (e) => {
       e.preventDefault();
       setDragOver(false);
-      if (uploading) return;
       const f = e.dataTransfer.files[0];
       if (f) validateAndSetFile(f);
     },
-    [validateAndSetFile, uploading]
+    [validateAndSetFile]
   );
 
   const handleFileChange = (e) => {
@@ -151,7 +154,6 @@ export default function BulkImportPage() {
     const controller = new AbortController();
     abortRef.current = controller;
 
-    let jobId;
     const formData = new FormData();
     formData.append("file", file);
 
@@ -164,40 +166,9 @@ export default function BulkImportPage() {
         },
         signal: controller.signal,
       });
-      jobId = data.jobId;
-      if (jobId) {
-        setProcessing(true);
-        setProgress(0);
-        while (!controller.signal.aborted) {
-          const { data: job } = await getStudentImportStatus(jobId, controller.signal);
-          setProgress(job.progressPercent);
-          if (job.status === "failed") {
-            setUploadError("Import failed. Check which students were added before retrying.");
-            return;
-          }
-          if (job.status === "completed") {
-            setResult({
-              total: job.totalRows, created: job.createdRows, failed: job.failedRows,
-              details: job.errors, failuresByCategory: job.failuresByCategory,
-            });
-            break;
-          }
-          await new Promise(resolve => setTimeout(resolve, 1500));
-        }
-        if (controller.signal.aborted) throw new DOMException("Stopped", "AbortError");
-      } else {
-        setResult(data);
-      }
+      setResult(data);
       setProgress(100);
     } catch (err) {
-      if (jobId) {
-        setUploadError("Stopped tracking this import. It may still be running. Check students before retrying.");
-        return;
-      }
-      if (Array.isArray(err.response?.data?.details)) {
-        setResult(err.response.data);
-        return;
-      }
       const isCancelled =
         err.name === "CanceledError" ||
         err.name === "AbortError" ||
@@ -208,7 +179,6 @@ export default function BulkImportPage() {
           : err.response?.data?.error || err.message || "Upload failed. Please try again."
       );
     } finally {
-      setProcessing(false);
       setUploading(false);
       abortRef.current = null;
     }
@@ -246,6 +216,8 @@ export default function BulkImportPage() {
     setUploadError(null);
     setProgress(0);
     setParsedRows([]);
+    setFilterCode('');
+    setFocusedErrorIdx(-1);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -254,6 +226,17 @@ export default function BulkImportPage() {
   const failedRows = result?.details?.filter((d) => d.status !== "created") ?? [];
   const hasErrors  = failedRows.length > 0;
   const canUpload  = file && !headerError && !sizeError && !uploading;
+
+  const errorCodes     = [...new Set(failedRows.map((d) => d.code).filter(Boolean))];
+  const filteredErrors = filterCode ? failedRows.filter((d) => d.code === filterCode) : failedRows;
+
+  // ── Focus management for keyboard navigation ────────────────────────────────
+
+  useEffect(() => {
+    if (focusedErrorIdx >= 0 && errorRowRefs.current[focusedErrorIdx]) {
+      errorRowRefs.current[focusedErrorIdx].focus();
+    }
+  }, [focusedErrorIdx]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
@@ -411,7 +394,7 @@ export default function BulkImportPage() {
                     margin: 0,
                   }}
                 >
-                  {processing ? "Processing…" : "Uploading…"} {progress}%
+                  Uploading… {progress}%
                 </p>
               </div>
             )}
@@ -429,9 +412,6 @@ export default function BulkImportPage() {
                   Import complete: <strong>{result.created ?? 0}</strong> imported,{" "}
                   <strong>{result.failed ?? 0}</strong> failed
                   {result.total ? ` out of ${result.total} rows` : ""}.
-                  {Object.entries(result.failuresByCategory || {}).map(([key, count]) => (
-                    <span key={key}> {key} ({count})</span>
-                  ))}
                 </span>
               </div>
             )}
@@ -444,7 +424,7 @@ export default function BulkImportPage() {
                 disabled={!canUpload}
                 aria-busy={uploading}
               >
-                {processing ? "Processing…" : uploading ? "Uploading…" : "Upload CSV"}
+                {uploading ? "Uploading…" : "Upload CSV"}
               </button>
 
               {uploading && (
@@ -454,12 +434,12 @@ export default function BulkImportPage() {
                   style={{ color: "var(--danger, #dc2626)" }}
                 >
                   <IconX size={14} />
-                  {" "}{processing ? "Stop tracking" : "Cancel"}
+                  {" "}Cancel
                 </button>
               )}
 
               {result && hasErrors && !uploading && (
-                <button className="btn btn-ghost" onClick={handleDownloadErrors}>
+                <button className="btn btn-ghost" onClick={handleDownloadErrors} data-testid="download-errors-btn">
                   <IconDownload size={14} />
                   {" "}Download Error Report
                 </button>
@@ -483,29 +463,67 @@ export default function BulkImportPage() {
                 style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}
               >
                 <IconAlertTriangle size={15} />
-                Failed Rows ({failedRows.length} of {result.failed} shown)
+                Failed Rows ({failedRows.length})
               </div>
             </div>
+            {errorCodes.length > 1 && (
+              <div style={{ padding: '0.75rem 1rem', borderBottom: '1px solid var(--border, #e7e9f3)' }}>
+                <label htmlFor="error-code-filter" style={{ fontSize: '0.875rem', marginRight: '0.5rem', color: 'var(--text-muted)' }}>
+                  Filter by reason:
+                </label>
+                <select
+                  id="error-code-filter"
+                  data-testid="error-filter-select"
+                  aria-label="Filter by error code"
+                  value={filterCode}
+                  onChange={(e) => { setFilterCode(e.target.value); setFocusedErrorIdx(-1); }}
+                  style={{ fontSize: '0.875rem', padding: '0.25rem 0.5rem', borderRadius: 4, border: '1px solid var(--border, #e7e9f3)' }}
+                >
+                  <option value="">All ({failedRows.length})</option>
+                  {errorCodes.map((c) => (
+                    <option key={c} value={c}>{c} ({failedRows.filter((d) => d.code === c).length})</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div style={{ overflowX: "auto" }}>
               <table
                 className="data-table"
                 aria-label="Import error details"
+                data-testid="error-table"
               >
                 <thead>
                   <tr>
                     <th scope="col">CSV Row</th>
-                    <th scope="col">Field</th>
-                    <th scope="col">Value</th>
+                    <th scope="col">Student ID</th>
                     <th scope="col">Error</th>
                     <th scope="col">Code</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {failedRows.map((d, i) => (
-                    <tr key={i}>
+                <tbody
+                  role="grid"
+                  aria-label="Failed import rows"
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setFocusedErrorIdx((prev) => Math.min(prev + 1, filteredErrors.length - 1));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setFocusedErrorIdx((prev) => Math.max(prev - 1, 0));
+                    }
+                  }}
+                >
+                  {filteredErrors.map((d, i) => (
+                    <tr
+                      key={i}
+                      data-testid="error-row"
+                      tabIndex={focusedErrorIdx === i ? 0 : -1}
+                      ref={(el) => { errorRowRefs.current[i] = el; }}
+                      onFocus={() => setFocusedErrorIdx(i)}
+                      style={{ outline: focusedErrorIdx === i ? '2px solid var(--grad-brand, #059669)' : undefined }}
+                    >
                       <td>{d.row}</td>
-                      <td>{d.field || "—"}</td>
-                      <td className="col-mono">{d.rawValue || "—"}</td>
+                      <td className="col-mono">{d.studentId || "—"}</td>
                       <td
                         style={{
                           color: "var(--danger, #dc2626)",
