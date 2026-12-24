@@ -1,0 +1,48 @@
+name: Rollback Drill
+
+on:
+  schedule:
+    # Quarterly: first Monday of January, April, July, October at 09:00 UTC
+    - cron: '0 9 1-7 1,4,7,10 1'
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Reason for manual drill trigger'
+        required: false
+        default: 'Manual drill'
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  drill:
+    name: Quarterly rollback drill
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Run rollback drill
+        run: |
+          node scripts/rollback.js --drill
+        id: drill
+
+      - name: Upload drill audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-drill-${{ github.run_id }}
+          path: releases/rollback-drill-*.json
+          retention-days: 90
+
+      - name: Print drill summary
+        if: always()
+        run: |
+          echo "Drill completed at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          if [ -d releases ]; then
+            ls -lh releases/rollback-* 2>/dev/null || echo "No drill artifacts found."
+          fi

@@ -33,6 +33,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Rollback preflight dry-run
+        run: |
+          node scripts/rollback.js \
+            --tag "${{ github.event.inputs.image_tag }}" \
+            --env "${{ github.event.inputs.environment }}" \
+            --dry-run
+
       - name: Log in to container registry
         run: |
           echo "${{ secrets.REGISTRY_PASSWORD }}" | \
@@ -120,3 +131,11 @@ jobs:
             -d "{
               \"text\": \":rotating_light: *Rollback FAILED* on \`${{ github.event.inputs.environment }}\` to \`${{ github.event.inputs.image_tag }}\`\nInitiated by: ${{ github.actor }}\n<${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>\"
             }"
+
+      - name: Upload rollback audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rollback-audit-${{ github.run_id }}
+          path: releases/rollback-*.json
+          retention-days: 90
