@@ -126,6 +126,8 @@ function verifyWebhookV2(rawBody, headers, secret) {
 }
 ```
 
+> **Failing-verification path:** every reject branch returns `{ valid: false, reason }` — stale or future timestamp (outside `TOLERANCE_S`), missing `sha256=` prefix, non-hex signature, buffer length mismatch, and signature mismatch (which covers both a tampered body and a rewritten timestamp/delivery-ID). The receiver answers **401** on any of them before business logic runs.
+
 ### Verification recipe (Python) — V2
 
 ```python
@@ -159,6 +161,8 @@ def verify_webhook_v2(raw_body: bytes, headers: dict, secret: str) -> bool:
     # 4. Constant-time comparison
     return hmac.compare_digest(expected, provided)
 ```
+
+> **Failing-verification path:** every reject branch returns `False` — malformed or out-of-tolerance timestamp, missing `sha256=` prefix, and signature mismatch via `hmac.compare_digest` (which covers tampered bodies and rewritten headers, including inputs of different length). The receiver answers **401** on any of them before business logic runs.
 
 ### Verification recipe (Java) — V2
 
@@ -209,6 +213,225 @@ public class WebhookVerifier {
 
 ---
 
+> **Failing-verification path:** every reject branch returns `false` — out-of-tolerance timestamp, missing `sha256=` prefix (including `NumberFormatException` on a bad timestamp header, which the caller maps to **401**), and signature mismatch via `MessageDigest.isEqual`, which is length-safe and constant-time. The receiver answers **401** on any of them before business logic runs.
+
+### Verification recipe (Go) — V2
+
+```go
+package webhook
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Matches the sender's replay window (WEBHOOK_REPLAY_WINDOW_S, default 300 s).
+const toleranceSeconds = 300
+
+// VerifyV2 checks X-StellarEduPay-Signature-V2 over
+// timestamp + "." + deliveryID + "." + rawBody. rawBody must be the exact
+// bytes received on the wire — read them before parsing the JSON.
+func VerifyV2(rawBody []byte, timestampHeader, deliveryIDHeader, signatureHeader string, secret []byte) error {
+	// 1. Parse and range-check the timestamp (replay window).
+	ts, err := strconv.ParseInt(timestampHeader, 10, 64)
+	if err != nil {
+		return fmt.Errorf("malformed timestamp: %w", err)
+	}
+	skew := time.Since(time.Unix(ts, 0))
+	if skew > toleranceSeconds*time.Second || skew < -toleranceSeconds*time.Second {
+		return errors.New("timestamp outside replay tolerance")
+	}
+
+	// 2. Extract the signature hex after the "sha256=" prefix.
+	if len(signatureHeader) < len("sha256=") || signatureHeader[:len("sha256=")] != "sha256=" {
+		return errors.New("missing sha256= prefix on signature header")
+	}
+	provided, err := hex.DecodeString(signatureHeader[len("sha256="):])
+	if err != nil {
+		return errors.New("signature is not valid hex")
+	}
+
+	// 3. Recompute over timestamp.deliveryId.rawBody.
+	signingBase := timestampHeader + "." + deliveryIDHeader + "." + string(rawBody)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(signingBase))
+	expected := mac.Sum(nil)
+
+	// 4. Constant-time comparison — never use bytes.Equal here.
+	if len(expected) != len(provided) {
+		return errors.New("signature length mismatch")
+	}
+	if !hmac.Equal(expected, provided) {
+		return errors.New("signature mismatch")
+	}
+	return nil
+}
+
+func handleWebhook(w http.ResponseWriter, r *http.Request) {
+	rawBody, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return
+	}
+
+	if err := VerifyV2(
+		rawBody,
+		r.Header.Get("X-StellarEduPay-Timestamp"),
+		r.Header.Get("X-StellarEduPay-Delivery-ID"),
+		r.Header.Get("X-StellarEduPay-Signature-V2"),
+		[]byte(os.Getenv("WEBHOOK_SECRET")),
+	); err != nil {
+		// Failing-verification path: answer 401 and stop before any
+		// business logic runs.
+		http.Error(w, "invalid delivery", http.StatusUnauthorized)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
+```
+
+Failing-verification checks (run these against your receiver; every case must reject). The test file additionally needs `"testing"` in its import block:
+
+```go
+func signV2ForTest(secret []byte, ts, deliveryID string, body []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(ts + "." + deliveryID + "." + string(body)))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestVerifyV2FailingPaths(t *testing.T) {
+	secret := []byte("test-secret-not-for-production")
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	body := []byte(`{"event":"payment.confirmed"}`)
+	sig := signV2ForTest(secret, ts, "delivery-1", body)
+	staleTS := strconv.FormatInt(time.Now().Add(-10*time.Minute).Unix(), 10)
+
+	cases := []struct {
+		name       string
+		body       []byte
+		ts         string
+		deliveryID string
+		signature  string
+	}{
+		{"tampered body", []byte(`{"event":"payment.failed"}`), ts, "delivery-1", sig},
+		{"stale timestamp", body, staleTS, "delivery-1", sig},
+		{"rewritten delivery id", body, ts, "delivery-2", sig},
+		{"malformed signature hex", body, ts, "delivery-1", "sha256=not-hex"},
+	}
+	for _, c := range cases {
+		if err := VerifyV2(c.body, c.ts, c.deliveryID, c.signature, secret); err == nil {
+			t.Fatalf("%s: expected verification failure", c.name)
+		}
+	}
+}
+```
+
+### Verification recipe (PHP) — V2
+
+```php
+<?php
+// webhook_verify.php — V2 verification for StellarEduPay deliveries.
+
+// Matches the sender's replay window (WEBHOOK_REPLAY_WINDOW_S, default 300 s).
+const WEBHOOK_TOLERANCE_SECONDS = 300;
+
+/**
+ * Returns ['ok' => bool, 'reason' => string]. $rawBody must be the exact
+ * request body bytes (php://input), never a re-encoded parsed array.
+ */
+function verify_webhook_v2(string $rawBody, array $headers, string $secret): array
+{
+    // 1. Parse and range-check the timestamp (replay window).
+    $tsHeader = $headers['X-StellarEduPay-Timestamp'] ?? '';
+    if (!ctype_digit($tsHeader)) {
+        return ['ok' => false, 'reason' => 'malformed timestamp'];
+    }
+    if (abs(time() - (int) $tsHeader) > WEBHOOK_TOLERANCE_SECONDS) {
+        return ['ok' => false, 'reason' => 'timestamp outside replay tolerance'];
+    }
+
+    // 2. Extract the signature after the "sha256=" prefix.
+    $deliveryId = $headers['X-StellarEduPay-Delivery-ID'] ?? '';
+    $sigHeader  = $headers['X-StellarEduPay-Signature-V2'] ?? '';
+    if (strpos($sigHeader, 'sha256=') !== 0) {
+        return ['ok' => false, 'reason' => 'missing sha256= prefix'];
+    }
+    $provided = substr($sigHeader, strlen('sha256='));
+
+    // 3. Recompute over timestamp.deliveryId.rawBody.
+    $signingBase = $tsHeader . '.' . $deliveryId . '.' . $rawBody;
+    $expected = hash_hmac('sha256', $signingBase, $secret);
+
+    // 4. Constant-time comparison — never use === for signature checks.
+    if (!hash_equals($expected, $provided)) {
+        return ['ok' => false, 'reason' => 'signature mismatch'];
+    }
+
+    return ['ok' => true, 'reason' => ''];
+}
+
+// Minimal receiver: read the raw body, verify, then reply.
+$rawBody = file_get_contents('php://input');
+$result = verify_webhook_v2(
+    $rawBody,
+    array_change_key_case(getallheaders(), CASE_UPPER),
+    (string) getenv('WEBHOOK_SECRET')
+);
+
+if (!$result['ok']) {
+    // Failing-verification path: answer 401 before any business logic runs.
+    error_log('webhook rejected: ' . $result['reason']);
+    http_response_code(401);
+    exit;
+}
+
+http_response_code(200);
+```
+
+Failing-verification checks (each case must reject before processing):
+
+```php
+<?php
+$secret = 'test-secret-not-for-production';
+$ts = (string) time();
+$deliveryId = 'delivery-1';
+$body = '{"event":"payment.confirmed"}';
+$signature = 'sha256=' . hash_hmac('sha256', "{$ts}.{$deliveryId}.{$body}", $secret);
+
+$validHeaders = [
+    'X-StellarEduPay-Timestamp' => $ts,
+    'X-StellarEduPay-Delivery-ID' => $deliveryId,
+    'X-StellarEduPay-Signature-V2' => $signature,
+];
+
+// Accepts.
+$valid = verify_webhook_v2($body, $validHeaders, $secret);
+
+// Tampered body — signature no longer matches the bytes received.
+$tampered = verify_webhook_v2('{"event":"payment.failed"}', $validHeaders, $secret);
+
+// Stale timestamp — outside the replay window.
+$staleHeaders = $validHeaders;
+$staleHeaders['X-StellarEduPay-Timestamp'] = (string) (time() - 600);
+$stale = verify_webhook_v2($body, $staleHeaders, $secret);
+
+// Malformed signature hex — hash_equals rejects it.
+$badHexHeaders = $validHeaders;
+$badHexHeaders['X-StellarEduPay-Signature-V2'] = 'sha256=not-hex';
+$badHex = verify_webhook_v2($body, $badHexHeaders, $secret);
+
+// $valid['ok'] === true; $tampered, $stale and $badHex all have ['ok' => false].
+```
+
 ## V1 Signature algorithm (deprecated)
 
 > **V1 is deprecated.** It signs only the JSON body, leaving the timestamp and
@@ -253,6 +476,14 @@ You will receive advance notice via the developer changelog and email.
 > ignore V1.
 
 ---
+
+## Verifying these examples in CI
+
+The signing examples above are kept honest by the test suite rather than by review:
+
+- **Node.js recipes run directly in CI.** `tests/webhookSignatureVerification.test.js` drives the real inbound verification middleware — constant-time comparison, timestamp skew (stale and future), tampered-body rejection, and delivery-ID replay rejection — and `tests/issue-1287-webhook-hmac-replay-protection-v2.test.js` pins the V2 signing base (`timestamp.deliveryId.rawBody`) and the replay window.
+- **Every stack's snippet is structurally validated.** `tests/issue-950-webhook-signing-examples.test.js` extracts each language's recipe from this document and from `docs/webhook-replay-and-integration-guide.md` and asserts it contains the replay-window check (±300 s), the V2 signing base, a constant-time comparator, and an explicit failing-verification path. A renamed header, a dropped tolerance check, or a snippet that quietly regresses to `===` comparison fails CI.
+- **Go and PHP recipes are deliberately *not* compiled or executed in CI.** The CI workflows (`.github/workflows/ci.yml` and `checks.yml`) install only the Node.js toolchain pinned by `.nvmrc`; adding Go and PHP toolchains to those jobs would cost image size and job time without adding behavioural coverage beyond the structural assertions above. Both snippets are standard-library only and dependency-free so an integrator can paste them into their own build and run the failing-verification checks shown with each recipe.
 
 ## Replay protection
 

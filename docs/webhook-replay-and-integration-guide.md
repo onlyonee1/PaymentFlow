@@ -225,6 +225,125 @@ def webhook():
     return '', 200
 ```
 
+### Go
+
+```go
+package webhook
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"time"
+)
+
+// Matches the sender's replay window (WEBHOOK_REPLAY_WINDOW_S, default 300 s).
+const toleranceSeconds = 300
+
+// VerifyV2 recomputes HMAC-SHA256 over timestamp.deliveryId.rawBody and
+// compares it with X-StellarEduPay-Signature-V2 in constant time.
+func VerifyV2(rawBody []byte, timestampHeader, deliveryIDHeader, signatureHeader string, secret []byte) error {
+	// Replay window: parse and range-check the timestamp first — it is cheap
+	// and short-circuits stale deliveries before any HMAC work.
+	ts, err := strconv.ParseInt(timestampHeader, 10, 64)
+	if err != nil {
+		return errors.New("malformed timestamp header")
+	}
+	skew := time.Since(time.Unix(ts, 0))
+	if skew > toleranceSeconds*time.Second || skew < -toleranceSeconds*time.Second {
+		return errors.New("timestamp outside replay tolerance")
+	}
+
+	if len(signatureHeader) < len("sha256=") || signatureHeader[:len("sha256=")] != "sha256=" {
+		return errors.New("missing sha256= prefix on signature header")
+	}
+	provided, err := hex.DecodeString(signatureHeader[len("sha256="):])
+	if err != nil {
+		return errors.New("signature is not valid hex")
+	}
+
+	signingBase := timestampHeader + "." + deliveryIDHeader + "." + string(rawBody)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(signingBase))
+	expected := mac.Sum(nil)
+
+	if len(expected) != len(provided) {
+		return errors.New("signature length mismatch")
+	}
+	if !hmac.Equal(expected, provided) { // constant-time — never bytes.Equal
+		return errors.New("signature mismatch")
+	}
+	return nil
+}
+```
+
+Idempotency in Go uses the delivery ID as a durable key, mirroring the Redis pattern in §5 (snippet assumes `github.com/redis/go-redis/v9`):
+
+```go
+// seen returns true when the delivery ID was already processed.
+// Back it with Redis SET NX or a database unique index, not process memory.
+func seen(ctx context.Context, rdb *redis.Client, deliveryID string, ttl time.Duration) (bool, error) {
+	ok, err := rdb.SetNX(ctx, "wh:seen:"+deliveryID, 1, ttl).Result()
+	if err != nil {
+		return false, err // fail closed: treat storage errors as not-yet-seen only after logging
+	}
+	return !ok, nil
+}
+```
+
+### PHP
+
+```php
+<?php
+// Matches the sender's replay window (WEBHOOK_REPLAY_WINDOW_S, default 300 s).
+const WEBHOOK_TOLERANCE_SECONDS = 300;
+
+function verify_v2(string $rawBody, array $headers, string $secret): bool
+{
+    // Replay window: range-check the timestamp before any HMAC work.
+    $tsHeader = $headers['X-StellarEduPay-Timestamp'] ?? '';
+    if (!ctype_digit($tsHeader)) {
+        return false;
+    }
+    if (abs(time() - (int) $tsHeader) > WEBHOOK_TOLERANCE_SECONDS) {
+        return false;
+    }
+
+    $deliveryId = $headers['X-StellarEduPay-Delivery-ID'] ?? '';
+    $sigHeader  = $headers['X-StellarEduPay-Signature-V2'] ?? '';
+    if (strpos($sigHeader, 'sha256=') !== 0) {
+        return false;
+    }
+
+    // Recompute over timestamp.deliveryId.rawBody using the raw bytes.
+    $signingBase = $tsHeader . '.' . $deliveryId . '.' . $rawBody;
+    $expected = hash_hmac('sha256', $signingBase, $secret);
+
+    // Constant-time comparison — hash_equals also rejects length mismatches.
+    return hash_equals($expected, substr($sigHeader, strlen('sha256=')));
+}
+
+$rawBody = file_get_contents('php://input'); // exact bytes as received
+if (!verify_v2($rawBody, array_change_key_case(getallheaders(), CASE_UPPER), getenv('WEBHOOK_SECRET'))) {
+    // Failing-verification path: reject with 401 before any business logic.
+    http_response_code(401);
+    exit;
+}
+
+// Idempotency: store the delivery ID durably (Redis SET NX or a unique DB
+// index) and answer 2xx without re-processing when it is already present.
+http_response_code(200);
+```
+
+Both snippets — and the Node.js, Python and Java recipes in
+[`docs/WEBHOOK_INTEGRATION.md`](./WEBHOOK_INTEGRATION.md) — are structurally
+validated in CI by `tests/issue-950-webhook-signing-examples.test.js`; see the
+"Verifying these examples in CI" section of that document for the per-stack
+failing-verification checks and the recorded rationale for not compiling the Go
+and PHP snippets in CI.
+
 ---
 
 ## 4. Why you must verify the signature
