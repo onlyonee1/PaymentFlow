@@ -437,3 +437,68 @@ it as the `authorization.credentials` value before starting.
   documents that may contain PII.
 - Backup archives in `./backups/` may contain encrypted student PII. Do not
   share them externally. Delete with `rm -rf ./backups/` when no longer needed.
+
+---
+
+## MongoDB TLS Setup
+
+TLS certificates are generated automatically inside the `mongo` container on
+first boot and stored in the `mongo_tls` named Docker volume, mounted at
+`/etc/mongodb` in both the `mongo` container (read-write) and the `backend`,
+`backup`, and `backup-verify` containers (read-only). This means the CA cert
+used to verify the server is available to all services that connect to MongoDB
+without any manual copy step.
+
+### Inspect the certificate
+
+```bash
+docker compose exec mongo openssl x509 -in /etc/mongodb/tls/ca.crt -noout -text
+```
+
+This prints the CA's subject (`CN=mongo-ca`), validity period (10 years), and
+key usage fields.
+
+### Troubleshooting TLS connection errors
+
+If the backend fails to start with a TLS-related error such as
+`SSL routines: tls_process_server_certificate` or
+`MongoServerSelectionError: certificate verify failed`, the most likely cause
+is that the `mongo_tls` volume was not populated before the backend container
+started.
+
+The `depends_on: condition: service_healthy` on the backend ensures that mongo
+is healthy (and therefore its entrypoint has finished generating certs) before
+the backend starts. If you bypassed this — for example by starting services
+individually out of order — stop the backend and restart it after mongo is
+healthy:
+
+```bash
+docker compose stop backend
+docker compose up --wait mongo
+docker compose up -d backend
+```
+
+### Reset certificates
+
+If you need to regenerate the TLS certificates (for example, after a CN change
+or key compromise), stop all services, remove the volume, then bring mongo up
+alone and wait for it to become healthy before starting the rest of the stack:
+
+```bash
+# ⚠️ DESTRUCTIVE: removes the mongo_tls volume and all generated certificates
+docker compose down
+docker volume rm paymentflow_mongo_tls
+docker compose up -d mongo
+docker compose up --wait
+```
+
+The entrypoint regenerates a fresh self-signed CA and server certificate on
+the next boot.
+
+### Hostname verification
+
+`tlsAllowInvalidHostnames` is **not** set. The server certificate is issued
+with `CN=mongo`, which matches the Docker Compose internal DNS name `mongo`.
+Connections from other containers in the `backend-db` network use the hostname
+`mongo` (as in the MONGO_URI), so hostname verification passes without any
+extra configuration.

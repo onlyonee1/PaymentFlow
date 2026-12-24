@@ -13,7 +13,7 @@ services:
       # MONGO_ROOT_USERNAME and MONGO_ROOT_PASSWORD have no defaults — docker
       # compose up will fail loudly with a clear error if they are not set,
       # rather than silently starting with well-known default credentials.
-      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0
+      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0&tls=true&tlsCAFile=/etc/mongodb/tls/ca.crt
       - STELLAR_NETWORK=${STELLAR_NETWORK}
       - SCHOOL_WALLET_ADDRESS=${SCHOOL_WALLET_ADDRESS}
       - REDIS_HOST=redis
@@ -27,6 +27,8 @@ services:
       # the POST /api/internal/backup-heartbeat call. Must be the same value
       # set in the backup service. See issue #1102.
       - BACKUP_NOTIFY_TOKEN=${BACKUP_NOTIFY_TOKEN:-}
+    volumes:
+      - mongo_tls:/etc/mongodb:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -117,7 +119,23 @@ services:
           chmod 400 /etc/mongodb/keyfile
           chown mongodb:mongodb /etc/mongodb/keyfile
         fi
-        exec docker-entrypoint.sh mongod --replSet rs0 --auth --keyFile /etc/mongodb/keyfile --bind_ip_all
+        # Generate TLS certs if they don't exist
+        if [ ! -f /etc/mongodb/tls/ca.crt ]; then
+          mkdir -p /etc/mongodb/tls
+          openssl genrsa -out /etc/mongodb/tls/ca.key 2048
+          openssl req -new -x509 -days 3650 -key /etc/mongodb/tls/ca.key \
+            -out /etc/mongodb/tls/ca.crt -subj "/CN=mongo-ca"
+          openssl genrsa -out /etc/mongodb/tls/server.key 2048
+          openssl req -new -key /etc/mongodb/tls/server.key \
+            -out /etc/mongodb/tls/server.csr -subj "/CN=mongo"
+          openssl x509 -req -days 3650 -in /etc/mongodb/tls/server.csr \
+            -CA /etc/mongodb/tls/ca.crt -CAkey /etc/mongodb/tls/ca.key \
+            -CAcreateserial -out /etc/mongodb/tls/server.crt
+          cat /etc/mongodb/tls/server.crt /etc/mongodb/tls/server.key > /etc/mongodb/tls/server.pem
+          chmod 400 /etc/mongodb/tls/server.key /etc/mongodb/tls/server.pem
+          chown -R mongodb:mongodb /etc/mongodb/tls
+        fi
+        exec docker-entrypoint.sh mongod --replSet rs0 --auth --keyFile /etc/mongodb/keyfile --bind_ip_all --tlsMode requireTLS --tlsCertificateKeyFile /etc/mongodb/tls/server.pem --tlsCAFile /etc/mongodb/tls/ca.crt
     # MongoDB port is NOT exposed to the host by default. The backend reaches
     # it over the internal backend-db network. To access MongoDB from the host
     # for local debugging only, override this in a docker-compose.override.yml:
@@ -132,6 +150,7 @@ services:
       - MONGO_INITDB_ROOT_PASSWORD=${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}
     volumes:
       - mongo_data:/data/db
+      - mongo_tls:/etc/mongodb
     networks:
       - backend-db
     mem_limit: ${MONGO_MEM_LIMIT:-1g}
@@ -178,7 +197,7 @@ services:
       '
     environment:
       # No defaults — must be explicitly set alongside the mongo service.
-      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0
+      - MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0&tls=true&tlsCAFile=/etc/mongodb/tls/ca.crt
       - BACKUP_DIR=/backups
       - RETAIN_DAYS=${RETAIN_DAYS:-7}
       - MIN_BACKUP_SIZE=${MIN_BACKUP_SIZE:-1024}
@@ -191,6 +210,7 @@ services:
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
       - ./scripts:/scripts:ro
+      - mongo_tls:/etc/mongodb:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -223,13 +243,14 @@ services:
       '
     environment:
       - BACKUP_DIR=/backups
-      - PROD_MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0
+      - PROD_MONGO_URI=mongodb://${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}:${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}@mongo:27017/stellaredupay?authSource=admin&replicaSet=rs0&tls=true&tlsCAFile=/etc/mongodb/tls/ca.crt
       - TEMP_MONGO_URI=mongodb://mongo-verify:27017/stellaredupay
       - BACKUP_NOTIFY_TOKEN=${BACKUP_NOTIFY_TOKEN:-}
       - BACKEND_INTERNAL_URL=http://backend:5000
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups:ro
       - ./scripts:/scripts:ro
+      - mongo_tls:/etc/mongodb:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -241,6 +262,7 @@ services:
 
 volumes:
   mongo_data:
+  mongo_tls:
 
 networks:
   frontend-backend:

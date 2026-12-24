@@ -112,4 +112,52 @@ describe('#1094 docker-compose.yml MongoDB security', () => {
 
     expect(entrypointStr).toMatch(/--keyFile/);
   });
+
+  // ── #935 — TLS enforcement ────────────────────────────────────────────────
+
+  test('#935 mongo entrypoint generates TLS certificates', () => {
+    const entrypoint = mongo.entrypoint;
+    const entrypointStr = Array.isArray(entrypoint)
+      ? entrypoint.join(' ')
+      : String(entrypoint || '');
+    expect(entrypointStr).toMatch(/tlsCertificateKeyFile/);
+    expect(entrypointStr).toMatch(/ca\.crt/);
+  });
+
+  test('#935 mongod starts with --tlsMode requireTLS', () => {
+    const entrypoint = mongo.entrypoint;
+    const entrypointStr = Array.isArray(entrypoint)
+      ? entrypoint.join(' ')
+      : String(entrypoint || '');
+    expect(entrypointStr).toMatch(/--tlsMode\s+requireTLS/);
+  });
+
+  test('#935 backend MONGO_URI enforces TLS', () => {
+    const backendEnv = (composeDoc.services.backend && composeDoc.services.backend.environment) || [];
+    const mongoUri = backendEnv.find((e) => String(e).startsWith('MONGO_URI'));
+    expect(mongoUri).toBeDefined();
+    expect(String(mongoUri)).toMatch(/tls=true/);
+    expect(String(mongoUri)).toMatch(/tlsCAFile/);
+  });
+
+  test('#935 backup MONGO_URI enforces TLS', () => {
+    const backupEnv = (composeDoc.services.backup && composeDoc.services.backup.environment) || [];
+    const mongoUri = backupEnv.find((e) => String(e).startsWith('MONGO_URI'));
+    expect(mongoUri).toBeDefined();
+    expect(String(mongoUri)).toMatch(/tls=true/);
+    expect(String(mongoUri)).toMatch(/tlsCAFile/);
+  });
+
+  test('#935 mongo service mounts a tls volume', () => {
+    const volumes = mongo.volumes || [];
+    const hasTlsVolume = volumes.some((v) => String(v).includes('mongo_tls') || String(v).includes('/etc/mongodb'));
+    expect(hasTlsVolume).toBe(true);
+  });
+
+  test('#935 backend service mounts the tls volume for CA verification', () => {
+    const backend = composeDoc.services && composeDoc.services.backend;
+    const volumes = (backend && backend.volumes) || [];
+    const hasTlsMount = volumes.some((v) => String(v).includes('/etc/mongodb'));
+    expect(hasTlsMount).toBe(true);
+  });
 });
