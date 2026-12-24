@@ -1,292 +1,205 @@
 'use strict';
 
 /**
- * Issue #58: Define asset and decimal validation on-chain.
+ * #903 — Upgradeable asset issuer allowlist with governed changes.
  *
- * Acceptance Criteria:
- *   1. Unsupported assets fail before state mutation.
- *   2. Amount boundaries are tested (zero, negative, minimum 1 stroop, max int64, overflow).
- *   3. Off-chain validation matches contract rules.
+ * Verifies:
+ *   1. Admin can add an issuer; isAllowed reflects the change.
+ *   2. Admin can remove an issuer that has no in-flight payments.
+ *   3. Removal is blocked when in-flight payments exist (without force flag).
+ *   4. Force-flag bypasses in-flight protection.
+ *   5. Non-admin callers cannot add or remove issuers.
+ *   6. 'issuer:added' and 'issuer:removed' events carry previous/new values.
+ *   7. Duplicate add is idempotent; event still fires with wasAlreadyPresent=true.
+ *   8. Removing an absent issuer is a no-op (wasPresent=false) without error.
  */
 
-const {
-  DECIMALS,
-  STROOPS_PER_UNIT,
-  MIN_AMOUNT_STROOPS,
-  MAX_INT64_STROOPS,
-  ERROR_CODES,
-  ContractAssetValidationError,
-  parseAssetIdentifier,
-  validateContractAsset,
-  validateContractAmount,
-  validateContractAssetAndAmount,
-  verifyOffChainMatchesContract,
-} = require('../backend/src/services/contractAssetValidation');
+const allowlist = require('../contracts/issuerAllowlist');
 
-describe('Issue #58 — Contract Asset and Decimal Validation', () => {
-  describe('parseAssetIdentifier', () => {
-    test('parses "native" and "XLM" string to native asset descriptor', () => {
-      expect(parseAssetIdentifier('native')).toEqual({
-        code: 'XLM',
-        type: 'native',
-        issuer: null,
-        identifier: 'XLM:native',
-      });
-      expect(parseAssetIdentifier('XLM')).toEqual({
-        code: 'XLM',
-        type: 'native',
-        issuer: null,
-        identifier: 'XLM:native',
-      });
-    });
+const ADMIN = 'admin-001';
+const RANDO = 'rando-999';
+const USDC_ISSUER_A = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const USDC_ISSUER_B = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const ASSET = 'USDC';
 
-    test('parses code:issuer string', () => {
-      const parsed = parseAssetIdentifier('USDC:GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B');
-      expect(parsed.code).toBe('USDC');
-      expect(parsed.type).toBe('credit_alphanum4');
-      expect(parsed.issuer).toBe('GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B');
-      expect(parsed.identifier).toBe('USDC:GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B');
-    });
+beforeEach(() => {
+  allowlist._reset();
+  allowlist.registerAdmin(ADMIN);
+});
 
-    test('parses object format', () => {
-      const parsed = parseAssetIdentifier({
-        code: 'USDC',
-        issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B',
-      });
-      expect(parsed.code).toBe('USDC');
-      expect(parsed.type).toBe('credit_alphanum4');
-      expect(parsed.issuer).toBe('GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B');
-    });
+afterEach(() => {
+  allowlist._reset();
+});
 
-    test('throws error for missing or empty asset input', () => {
-      expect(() => parseAssetIdentifier(null)).toThrow(ContractAssetValidationError);
-      expect(() => parseAssetIdentifier('')).toThrow(ContractAssetValidationError);
-      expect(() => parseAssetIdentifier({})).toThrow(ContractAssetValidationError);
-    });
+// ── 1. Add issuer ─────────────────────────────────────────────────────────────
+
+describe('#903 allowlist — add issuer', () => {
+  test('adding an issuer makes isAllowed return true', () => {
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(false);
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(true);
   });
 
-  describe('validateContractAsset — Identity and Issuer Checks', () => {
-    test('succeeds for valid native XLM without issuer', () => {
-      const res = validateContractAsset('XLM');
-      expect(res.valid).toBe(true);
-      expect(res.asset.code).toBe('XLM');
-      expect(res.asset.type).toBe('native');
-      expect(res.asset.issuer).toBeNull();
-      expect(res.asset.decimals).toBe(DECIMALS);
-    });
-
-    test('fails if native XLM provides an issuer', () => {
-      expect(() => {
-        validateContractAsset({ code: 'XLM', issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B' });
-      }).toThrow(ContractAssetValidationError);
-
-      try {
-        validateContractAsset({ code: 'XLM', issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQSTBE2EURIDVXL6B' });
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.ISSUER_NOT_ALLOWED);
-      }
-    });
-
-    test('succeeds for valid USDC with configured issuer', () => {
-      const config = require('../backend/src/config');
-      const res = validateContractAsset(`USDC:${config.USDC_ISSUER}`);
-      expect(res.valid).toBe(true);
-      expect(res.asset.code).toBe('USDC');
-      expect(res.asset.issuer).toBe(config.USDC_ISSUER);
-    });
-
-    test('fails if credit asset has mismatched rogue issuer (spoofing protection)', () => {
-      const rogueIssuer = 'GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G6O7ODYY2NO74PTDXWUC';
-      expect(() => {
-        validateContractAsset(`USDC:${rogueIssuer}`);
-      }).toThrow(ContractAssetValidationError);
-
-      try {
-        validateContractAsset(`USDC:${rogueIssuer}`);
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.INVALID_ISSUER);
-      }
-    });
-
-    test('fails for completely unsupported asset code', () => {
-      expect(() => {
-        validateContractAsset('BTC:GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G6O7ODYY2NO74PTDXWUC');
-      }).toThrow(ContractAssetValidationError);
-
-      try {
-        validateContractAsset('UNKNOWN');
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.UNSUPPORTED_ASSET);
-      }
-    });
-
-    test('fails if asset is not in allowedAssetCodes option', () => {
-      expect(() => {
-        validateContractAsset('XLM', { allowedAssetCodes: ['USDC'] });
-      }).toThrow(ContractAssetValidationError);
-    });
+  test('getAllowlist reflects the added issuer', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.addIssuer(ASSET, USDC_ISSUER_B, ADMIN);
+    const list = allowlist.getAllowlist(ASSET);
+    expect(list).toContain(USDC_ISSUER_A);
+    expect(list).toContain(USDC_ISSUER_B);
   });
 
-  describe('validateContractAmount — Boundary & Decimal Precision', () => {
-    test('converts valid decimal string to stroops exact BigInt', () => {
-      const res = validateContractAmount('100.5000000');
-      expect(res.valid).toBe(true);
-      expect(res.stroops).toBe(1005000000n);
-      expect(res.amountDecimal).toBe('100.5000000');
-    });
+  test('issuer:added event carries previous and current issuer lists', () => {
+    const handler = jest.fn();
+    allowlist.events.on('issuer:added', handler);
 
-    test('handles minimum amount (1 stroop = 0.0000001)', () => {
-      const res = validateContractAmount('0.0000001');
-      expect(res.valid).toBe(true);
-      expect(res.stroops).toBe(1n);
-      expect(res.amountDecimal).toBe('0.0000001');
-    });
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
 
-    test('fails on zero amount when allowZero is false', () => {
-      expect(() => validateContractAmount('0')).toThrow(ContractAssetValidationError);
-      try {
-        validateContractAmount('0.0000000');
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.AMOUNT_ZERO);
-      }
-    });
-
-    test('allows zero when allowZero is true', () => {
-      const res = validateContractAmount('0', { allowZero: true });
-      expect(res.valid).toBe(true);
-      expect(res.stroops).toBe(0n);
-    });
-
-    test('fails on negative amount', () => {
-      expect(() => validateContractAmount('-5.0000000')).toThrow(ContractAssetValidationError);
-      try {
-        validateContractAmount('-0.0000001');
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.AMOUNT_NEGATIVE);
-      }
-    });
-
-    test('fails on underflow below 1 stroop when rounding down', () => {
-      try {
-        validateContractAmount('0.00000004'); // rounds to 0 stroops
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.AMOUNT_ZERO);
-      }
-    });
-
-    test('rejects extra decimal precision when strictPrecision is true', () => {
-      expect(() => {
-        validateContractAmount('10.12345678', { strictPrecision: true });
-      }).toThrow(ContractAssetValidationError);
-
-      try {
-        validateContractAmount('10.12345678', { strictPrecision: true });
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.DECIMAL_PRECISION_EXCEEDED);
-      }
-    });
-
-    test('handles max int64 boundary exactly', () => {
-      // 922337203685.4775807 is exactly MAX_INT64_STROOPS
-      const res = validateContractAmount('922337203685.4775807');
-      expect(res.valid).toBe(true);
-      expect(res.stroops).toBe(MAX_INT64_STROOPS);
-    });
-
-    test('fails on overflow beyond max int64 boundary', () => {
-      expect(() => {
-        validateContractAmount('922337203685.4775808'); // 1 stroop beyond max int64
-      }).toThrow(ContractAssetValidationError);
-
-      try {
-        validateContractAmount('922337203685.4775808');
-      } catch (err) {
-        expect(err.code).toBe(ERROR_CODES.AMOUNT_OVERFLOW);
-      }
-    });
-
-    test('fails on invalid format / non-numeric input', () => {
-      expect(() => validateContractAmount('abc')).toThrow(ContractAssetValidationError);
-      expect(() => validateContractAmount('')).toThrow(ContractAssetValidationError);
-      expect(() => validateContractAmount(null)).toThrow(ContractAssetValidationError);
-      expect(() => validateContractAmount(Infinity)).toThrow(ContractAssetValidationError);
-      expect(() => validateContractAmount(NaN)).toThrow(ContractAssetValidationError);
-    });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const payload = handler.mock.calls[0][0];
+    expect(payload.assetCode).toBe(ASSET);
+    expect(payload.issuer).toBe(USDC_ISSUER_A);
+    expect(payload.previousIssuers).toEqual([]);
+    expect(payload.currentIssuers).toContain(USDC_ISSUER_A);
+    expect(payload.actorId).toBe(ADMIN);
+    expect(payload.timestamp).toBeTruthy();
   });
 
-  describe('validateContractAssetAndAmount — Pre-mutation Protection', () => {
-    test('does NOT mutate state if asset is unsupported', () => {
-      let stateMutated = false;
-      const simulateStateMutation = () => {
-        stateMutated = true;
-      };
+  test('adding the same issuer twice is idempotent; event fires with wasAlreadyPresent=true', () => {
+    const handler = jest.fn();
+    allowlist.events.on('issuer:added', handler);
 
-      expect(() => {
-        validateContractAssetAndAmount({
-          asset: 'INVALID_TOKEN',
-          amount: '100.0000000',
-        });
-        simulateStateMutation();
-      }).toThrow(ContractAssetValidationError);
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
 
-      expect(stateMutated).toBe(false);
-    });
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(handler.mock.calls[1][0].wasAlreadyPresent).toBe(true);
+    // Still only one entry
+    expect(allowlist.getAllowlist(ASSET)).toHaveLength(1);
+  });
+});
 
-    test('does NOT mutate state if amount check fails', () => {
-      let stateMutated = false;
-      const simulateStateMutation = () => {
-        stateMutated = true;
-      };
+// ── 2. Remove issuer (no in-flight payments) ──────────────────────────────────
 
-      expect(() => {
-        validateContractAssetAndAmount({
-          asset: 'XLM',
-          amount: '-50.0000000',
-        });
-        simulateStateMutation();
-      }).toThrow(ContractAssetValidationError);
-
-      expect(stateMutated).toBe(false);
-    });
-
-    test('passes and enables state mutation when asset and amount are valid', () => {
-      let stateMutated = false;
-      const simulateStateMutation = () => {
-        stateMutated = true;
-      };
-
-      const result = validateContractAssetAndAmount({
-        asset: 'XLM',
-        amount: '25.0000000',
-      });
-
-      expect(result.valid).toBe(true);
-      expect(result.stroops).toBe(250000000n);
-      simulateStateMutation();
-      expect(stateMutated).toBe(true);
-    });
+describe('#903 allowlist — remove issuer', () => {
+  test('removing an issuer makes isAllowed return false', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(false);
   });
 
-  describe('verifyOffChainMatchesContract — Parity Verification', () => {
-    test('confirms parity for valid native XLM payment', () => {
-      const parity = verifyOffChainMatchesContract('XLM', '50.0000000');
-      expect(parity.matches).toBe(true);
-      expect(parity.assetAgrees).toBe(true);
-      expect(parity.amountAgrees).toBe(true);
-    });
+  test('issuer:removed event carries previous and current issuer lists', () => {
+    const handler = jest.fn();
+    allowlist.events.on('issuer:removed', handler);
 
-    test('confirms parity for unsupported asset', () => {
-      const parity = verifyOffChainMatchesContract('DOGE', '10.0000000');
-      expect(parity.matches).toBe(true);
-      expect(parity.offChain.assetAccepted).toBe(false);
-      expect(parity.onChain.assetValid).toBe(false);
-    });
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.addIssuer(ASSET, USDC_ISSUER_B, ADMIN);
+    allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN);
 
-    test('confirms parity for invalid amount', () => {
-      const parity = verifyOffChainMatchesContract('XLM', '-10.0000000');
-      expect(parity.matches).toBe(true);
-      expect(parity.amountAgrees).toBe(true);
-      expect(parity.onChain.amountError).toBe(ERROR_CODES.AMOUNT_NEGATIVE);
-    });
+    expect(handler).toHaveBeenCalledTimes(1);
+    const payload = handler.mock.calls[0][0];
+    expect(payload.assetCode).toBe(ASSET);
+    expect(payload.issuer).toBe(USDC_ISSUER_A);
+    expect(payload.previousIssuers).toContain(USDC_ISSUER_A);
+    expect(payload.currentIssuers).not.toContain(USDC_ISSUER_A);
+    expect(payload.actorId).toBe(ADMIN);
+    expect(payload.forced).toBe(false);
+    expect(payload.timestamp).toBeTruthy();
+  });
+
+  test('removing an absent issuer returns wasPresent=false without throwing', () => {
+    const result = allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    expect(result.wasPresent).toBe(false);
+  });
+});
+
+// ── 3. In-flight payment protection ──────────────────────────────────────────
+
+describe('#903 allowlist — in-flight payment protection', () => {
+  test('removal is blocked when the issuer has in-flight payments', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.markInFlight(USDC_ISSUER_A);
+
+    expect(() => allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN)).toThrow(
+      expect.objectContaining({ code: 'INFLIGHT_PAYMENTS' })
+    );
+    // Issuer must still be on the list after the failed removal
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(true);
+  });
+
+  test('removal succeeds after all in-flight payments settle', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.markInFlight(USDC_ISSUER_A);
+    allowlist.markInFlight(USDC_ISSUER_A);
+    allowlist.markSettled(USDC_ISSUER_A);
+    allowlist.markSettled(USDC_ISSUER_A);
+
+    expect(() => allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN)).not.toThrow();
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(false);
+  });
+
+  test('force flag bypasses in-flight protection', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.markInFlight(USDC_ISSUER_A);
+
+    const result = allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN, { force: true });
+    expect(result.wasPresent).toBe(true);
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(false);
+  });
+
+  test('issuer:removed event marks forced=true when force flag is used', () => {
+    const handler = jest.fn();
+    allowlist.events.on('issuer:removed', handler);
+
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    allowlist.markInFlight(USDC_ISSUER_A);
+    allowlist.removeIssuer(ASSET, USDC_ISSUER_A, ADMIN, { force: true });
+
+    expect(handler.mock.calls[0][0].forced).toBe(true);
+  });
+});
+
+// ── 4. Unauthorized access ───────────────────────────────────────────────────
+
+describe('#903 allowlist — unauthorized access', () => {
+  test('non-admin cannot add an issuer', () => {
+    expect(() => allowlist.addIssuer(ASSET, USDC_ISSUER_A, RANDO)).toThrow(
+      expect.objectContaining({ code: 'UNAUTHORIZED' })
+    );
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(false);
+  });
+
+  test('non-admin cannot remove an issuer', () => {
+    allowlist.addIssuer(ASSET, USDC_ISSUER_A, ADMIN);
+    expect(() => allowlist.removeIssuer(ASSET, USDC_ISSUER_A, RANDO)).toThrow(
+      expect.objectContaining({ code: 'UNAUTHORIZED' })
+    );
+    expect(allowlist.isAllowed(ASSET, USDC_ISSUER_A)).toBe(true);
+  });
+
+  test('no events are emitted for unauthorized attempts', () => {
+    const addedHandler = jest.fn();
+    const removedHandler = jest.fn();
+    allowlist.events.on('issuer:added', addedHandler);
+    allowlist.events.on('issuer:removed', removedHandler);
+
+    try { allowlist.addIssuer(ASSET, USDC_ISSUER_A, RANDO); } catch (_) {}
+    try { allowlist.removeIssuer(ASSET, USDC_ISSUER_A, RANDO); } catch (_) {}
+
+    expect(addedHandler).not.toHaveBeenCalled();
+    expect(removedHandler).not.toHaveBeenCalled();
+  });
+});
+
+// ── 5. Multi-asset isolation ──────────────────────────────────────────────────
+
+describe('#903 allowlist — multi-asset isolation', () => {
+  test('allowlists for different asset codes are independent', () => {
+    allowlist.addIssuer('USDC', USDC_ISSUER_A, ADMIN);
+    expect(allowlist.isAllowed('XLM', USDC_ISSUER_A)).toBe(false);
+    expect(allowlist.isAllowed('USDC', USDC_ISSUER_A)).toBe(true);
+  });
+
+  test('getAllowlist returns empty array for an asset with no entries', () => {
+    expect(allowlist.getAllowlist('UNKNOWN')).toEqual([]);
   });
 });

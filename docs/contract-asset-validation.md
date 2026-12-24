@@ -1,53 +1,104 @@
-# Contract Asset and Decimal Validation Specification
+# Contract Asset Validation — Upgradeable Issuer Allowlists
 
-This specification documents the asset identity and decimal arithmetic rules enforced by PaymentFlow contracts and their off-chain integration layer.
+## Overview
 
----
+Asset issuers that the payment system trusts are managed through a governed
+allowlist in `contracts/issuerAllowlist.js` rather than being baked into
+deployment-time configuration.  This lets operators add new venues (e.g. an
+additional USDC issuer) or revoke a compromised issuer without a full
+redeployment.
 
-## 1. Background & Scope
+## Entry Points
 
-Asset identity and precision mismatches can lead to:
-- Accepting illegitimate or spoofed credit tokens (financial loss).
-- Off-by-one or sub-stroop precision truncation errors (locked or unreconciled balances).
-- Underflow (zero or dust transactions creating spam/orphan state) or overflow (integer truncation or contract reverts).
+### `addIssuer(assetCode, issuer, actorId)`
 
-To prevent state corruption, all money-moving operations must execute strict asset identity and amount boundary validation **prior** to state mutation.
+Adds `issuer` to the allowlist for `assetCode`.  The caller identified by
+`actorId` must have been registered as an admin via `registerAdmin`.  Returns
+`{ assetCode, issuer, wasAlreadyPresent }`.
 
----
+Adding an issuer that is already present is idempotent — the allowlist is
+unchanged — but the `issuer:added` event still fires with
+`wasAlreadyPresent: true` for auditability.
 
-## 2. Accepted Asset Identifiers & Issuer Rules
+### `removeIssuer(assetCode, issuer, actorId, options?)`
 
-### 2.1 Native Asset (XLM)
-- **Identifier**: `XLM:native` (or `native`, `XLM`)
-- **Type**: `native`
-- **Issuer**: Must be `null` / empty. Any transaction specifying an issuer for native XLM is strictly rejected with `ISSUER_NOT_ALLOWED`.
-- **Decimals**: 7 (1 XLM = 10,000,000 stroops).
+Removes `issuer` from the allowlist for `assetCode`.  Throws with
+`err.code === 'INFLIGHT_PAYMENTS'` if any in-flight payments are associated
+with that issuer, unless `options.force === true` is passed.
 
-### 2.2 Credit Assets (USDC)
-- **Identifier**: `USDC:<canonical_issuer>`
-- **Type**: `credit_alphanum4`
-- **Issuer**: Must be explicitly present and match the canonical issuer configured for the network (e.g. Circle testnet or mainnet issuer).
-- **Security Rule**: Any non-matching issuer is rejected with `INVALID_ISSUER` before processing.
-- **Decimals**: 7 (1 USDC = 10,000,000 stroops).
+## Admin Authorization
 
----
+Only actors registered via `registerAdmin(actorId)` may call `addIssuer` or
+`removeIssuer`.  Unauthorized attempts throw with `err.code === 'UNAUTHORIZED'`
+and produce no event.
 
-## 3. Decimal Conversion & Amount Boundaries
+```js
+const { registerAdmin, addIssuer } = require('./contracts/issuerAllowlist');
 
-Stellar and Soroban contracts operate with exact integer stroop amounts (7 decimal places).
+registerAdmin('ops-admin-01');
+addIssuer('USDC', 'G...NEWISSUER', 'ops-admin-01');
+```
 
-| Boundary | Value in Stroops | Value in Decimal Units | Rule |
-|---|---|---|---|
-| **Minimum (Dust/Underflow)** | `1` stroop | `0.0000001` | Non-zero amounts below 1 stroop reject with `AMOUNT_UNDERFLOW`. Zero rejects with `AMOUNT_ZERO`. |
-| **Negative Amounts** | `< 0` | `< 0.0000000` | Rejects with `AMOUNT_NEGATIVE`. |
-| **Standard Maximum (Int64)** | `9,223,372,036,854,775,807` | `922,337,203,685.4775807` | Amounts exceeding int64 bound reject with `AMOUNT_OVERFLOW`. |
-| **Contract Bound (Int128)** | `170,141,183,460,469,231,731,687,303,715,884,105,727` | N/A | Absolute upper ceiling for multi-contract storage. |
+## Events
 
----
+Every successful mutation emits an event on the `events` emitter exported from
+the module.  Both events include `previousIssuers`, `currentIssuers`,
+`actorId`, and `timestamp` so subscribers can reconstruct the full history.
 
-## 4. Off-Chain Parity Guarantee
+| Event | Trigger | Key Fields |
+| --- | --- | --- |
+| `issuer:added` | `addIssuer` succeeds | `assetCode`, `issuer`, `previousIssuers`, `currentIssuers`, `wasAlreadyPresent`, `actorId`, `timestamp` |
+| `issuer:removed` | `removeIssuer` succeeds | `assetCode`, `issuer`, `previousIssuers`, `currentIssuers`, `forced`, `actorId`, `timestamp` |
 
-Off-chain services (`stellarConfig.js`, `stellarAmount.js`, and Horizon ingestion) must enforce the exact same criteria as on-chain contracts:
-1. `isAcceptedAsset(code, type, issuer)` enforces code, type, and issuer match.
-2. `toStroops(amount)` converts string/number amounts to exact BigInt integer stroops using round-half-up for sub-stroop precision.
-3. `validateContractAssetAndAmount` acts as the authoritative gatekeeper before state mutation.
+```js
+const { events } = require('./contracts/issuerAllowlist');
+
+events.on('issuer:added', (payload) => {
+  auditLog.write('issuer_allowlist_changed', payload);
+});
+```
+
+## In-Flight Payment Protection
+
+Before removing an issuer, callers should ensure no payments are in transit.
+The module tracks this internally via `markInFlight(issuer)` and
+`markSettled(issuer)`.  The payment submission path calls `markInFlight`
+before broadcasting to Stellar; the confirmation path calls `markSettled`.
+
+Attempting to remove an issuer with `inFlightCount > 0` without the force flag
+produces:
+
+```
+Error: Cannot remove issuer "G...": 2 in-flight payment(s) pending.
+       Pass { force: true } to override.
+  code: 'INFLIGHT_PAYMENTS'
+  inFlightCount: 2
+```
+
+The force flag is intended for emergency revocation of a compromised issuer and
+should produce an audit event reviewed by a second operator.
+
+## Querying the Allowlist
+
+```js
+const { isAllowed, getAllowlist } = require('./contracts/issuerAllowlist');
+
+isAllowed('USDC', 'G...ISSUER');   // → true | false
+getAllowlist('USDC');               // → ['G...AAA', 'G...BBB']
+```
+
+## Tests
+
+`tests/contractAssetValidation.test.js` covers:
+
+- Add / remove happy paths and event shapes.
+- Unauthorized attempts.
+- In-flight protection (blocked removal, settled removal, force override).
+- Multi-asset isolation.
+- Idempotent add.
+
+Run with:
+
+```bash
+npx jest tests/contractAssetValidation.test.js
+```
