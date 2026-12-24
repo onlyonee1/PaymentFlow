@@ -52,7 +52,7 @@ If the dispute is still being investigated, select **Under review** rather than 
 
 ## Generate a financial report
 
-Open **Reports**, select the report period and available filters, and review the totals before downloading. Choose the format you need, such as CSV, and save the file to an approved school location. Treat exported reports as confidential student and financial records; share them only with authorised staff.
+Open **Reports**, select the report period and available filters, and review the totals before downloading. To reuse a filter set you run often, type a name in **Preset name** and choose **Save Preset**; pick the preset later from **Saved presets** to restore those filters, and use **Update Preset** or **Delete Preset** to change or remove it. Choose the format you need, such as CSV, and save the file to an approved school location. Treat exported reports as confidential student and financial records; share them only with authorised staff.
 
 ## Administrator roles
 

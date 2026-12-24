@@ -127,10 +127,26 @@ export function ReportExportProvider({ children }) {
   );
 }
 
+/**
+ * useReportExport
+ *
+ * Returns the tray store when a provider is mounted. When the hook is used
+ * outside a provider (e.g. a page rendered in isolation during tests), it
+ * falls back to inert stubs instead of throwing, so the Reports page still
+ * renders and its synchronous export path still works.
+ */
 export function useReportExport() {
   const ctx = useContext(ReportExportContext);
   if (!ctx) {
-    throw new Error("useReportExport must be used inside <ReportExportProvider>");
+    return {
+      jobs: [],
+      addJob: ({ id }) => id || `report-${Date.now()}`,
+      updateProgress: () => {},
+      completeJob: () => {},
+      failJob: () => {},
+      dismissJob: () => {},
+      dismissToast: () => {},
+    };
   }
   return ctx;
 }

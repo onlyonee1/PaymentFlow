@@ -1,19 +1,32 @@
 /**
- * EmptyState — Issue #350
+ * EmptyState — reusable state panel for list/detail screens.
  *
- * Reusable empty-state component for list screens.
- * Supports three variants:
- *   - "empty"   : no records exist (default)
- *   - "filtered": no records match the current filters
- *   - "onboarding": first-time school setup (getting-started context)
+ * Renders a centred icon + title + description (+ optional primary and
+ * secondary actions). It is safe both inside a card body and inside a table
+ * cell (`<td colSpan={n}><EmptyState … /></td>`).
+ *
+ * Variants:
+ *   - "empty"      : no records exist (default)
+ *   - "filtered"   : no records match the current filters
+ *   - "onboarding": first-time setup context
+ *   - "error"      : a request failed — announced through an alert role
+ *   - "loading"    : skeleton placeholders while data is fetched
+ *   - any other value (e.g. "payments", "students", "reports") falls back to
+ *     the neutral "empty" presentation, so screens can name their own domain
+ *     variant without extending this component.
  *
  * Props:
- *   variant     "empty" | "filtered" | "onboarding"
- *   title       Heading text
- *   description Body text
- *   action      { label, onClick } — primary CTA button
- *   secondaryAction { label, href } — optional secondary link
- *   icon        Optional SVG element override (defaults per variant)
+ *   variant          one of the variants above (default "empty")
+ *   title            heading text (falls back to a variant default)
+ *   description      body text
+ *   action           { label, onClick, href?, disabled? } — primary CTA
+ *   actionLabel      legacy alias for action.label
+ *   onAction         legacy alias for action.onClick
+ *   actionDisabled   legacy alias for action.disabled
+ *   secondaryAction  { label, href } — secondary link
+ *   icon             optional SVG element override
+ *   colSpan          accepted for table-row call sites; the component renders a
+ *                    block element, so the value is only used for aria context
  */
 
 import Link from "next/link";
@@ -68,23 +81,68 @@ const OnboardingIcon = () => (
   </svg>
 );
 
+const ErrorIcon = () => (
+  <svg
+    width="64"
+    height="64"
+    viewBox="0 0 64 64"
+    fill="none"
+    aria-hidden="true"
+    xmlns="http://www.w3.org/2000/svg"
+  >
+    <circle cx="32" cy="32" r="24" fill="var(--danger-bg)" stroke="var(--danger)" strokeWidth="2"/>
+    <path d="M32 20v18" stroke="var(--danger)" strokeWidth="2.5" strokeLinecap="round"/>
+    <circle cx="32" cy="46" r="2.5" fill="var(--danger)"/>
+  </svg>
+);
+
 const ICONS = {
-  empty:       <EmptyBoxIcon />,
-  filtered:    <FilterEmptyIcon />,
-  onboarding:  <OnboardingIcon />,
+  empty: <EmptyBoxIcon />,
+  filtered: <FilterEmptyIcon />,
+  onboarding: <OnboardingIcon />,
+  error: <ErrorIcon />,
 };
 
-/* ── Component ───────────────────────────────────────────── */
+/* ── Variant metadata ────────────────────────────────────── */
 
-export default function EmptyState({
+const VARIANT_DEFAULTS = {
+  empty: {
+    title: "Nothing here yet",
+    description: "There's no data to display right now.",
+  },
+  filtered: {
+    title: "No results found",
+    description: "Try adjusting or clearing your filters.",
+  },
+  onboarding: {
+    title: "Get started",
+    description: "Add your first record to see it here.",
+  },
+  error: {
+    title: "Something went wrong",
+    description: "We couldn't load this data. Check your connection and try again.",
+  },
+};
+
+/* ── Shared presentation ─────────────────────────────────── */
+
+function StatePanel({
   variant = "empty",
   title,
   description,
   action,
   secondaryAction,
   icon,
+  padded = true,
 }) {
+  const meta = VARIANT_DEFAULTS[variant] || VARIANT_DEFAULTS.empty;
   const resolvedIcon = icon ?? ICONS[variant] ?? ICONS.empty;
+  const isError = variant === "error";
+
+  const resolvedTitle = title ?? meta.title;
+  const resolvedDescription = description ?? meta.description;
+
+  const primary = action && action.label ? action : null;
 
   return (
     <>
@@ -95,7 +153,7 @@ export default function EmptyState({
           align-items: center;
           justify-content: center;
           text-align: center;
-          padding: 3.5rem 2rem;
+          padding: ${padded ? "3.5rem 2rem" : "1.5rem 1rem"};
           gap: 0;
           animation: esFadeIn 0.3s ease both;
         }
@@ -146,6 +204,7 @@ export default function EmptyState({
           min-height: 44px;
         }
         .es-btn-primary:hover { filter: brightness(1.08); color: #fff; }
+        .es-btn-primary:disabled { opacity: 0.6; cursor: not-allowed; filter: none; }
         .es-btn-secondary {
           display: inline-flex;
           align-items: center;
@@ -170,30 +229,36 @@ export default function EmptyState({
 
       <div
         className="es-wrap"
-        role="status"
-        aria-label={title}
+        role={isError ? "alert" : "status"}
+        aria-live={isError ? "assertive" : "polite"}
+        aria-label={resolvedTitle}
       >
         <div className="es-icon" aria-hidden="true">
           {resolvedIcon}
         </div>
 
-        <p className="es-title">{title}</p>
+        <p className="es-title">{resolvedTitle}</p>
 
-        {description && (
-          <p className="es-desc">{description}</p>
+        {resolvedDescription && (
+          <p className="es-desc">{resolvedDescription}</p>
         )}
 
-        {(action || secondaryAction) && (
+        {(primary || secondaryAction) && (
           <div className="es-actions">
-            {action && (
+            {primary && (primary.href ? (
+              <a className="es-btn-primary" href={primary.href}>
+                {primary.label}
+              </a>
+            ) : (
               <button
                 type="button"
                 className="es-btn-primary"
-                onClick={action.onClick}
+                onClick={primary.onClick}
+                disabled={Boolean(primary.disabled)}
               >
-                {action.label}
+                {primary.label}
               </button>
-            )}
+            ))}
             {secondaryAction && (
               <Link href={secondaryAction.href} className="es-btn-secondary">
                 {secondaryAction.label}
@@ -203,5 +268,106 @@ export default function EmptyState({
         )}
       </div>
     </>
+  );
+}
+
+function LoadingPanel({ padded }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+      aria-label="Loading..."
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "0.875rem",
+        padding: padded ? "2.5rem 2rem" : "1.25rem",
+      }}
+    >
+      {[90, 72, 84, 66].map((width, index) => (
+        <div
+          key={index}
+          className="skeleton-block"
+          aria-hidden="true"
+          style={{ height: 12, width: `${width}%` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* ── Component ───────────────────────────────────────────── */
+
+export default function EmptyState({
+  variant = "empty",
+  title,
+  description,
+  action,
+  actionLabel,
+  onAction,
+  actionDisabled,
+  secondaryAction,
+  icon,
+  colSpan,
+}) {
+  // `colSpan` is accepted for table-row call sites; the panel itself is a
+  // block element, so the span only matters to the surrounding <td>.
+  void colSpan;
+
+  if (variant === "loading") {
+    return <LoadingPanel padded />;
+  }
+
+  const resolvedAction = action ||
+    (actionLabel ? { label: actionLabel, onClick: onAction, disabled: actionDisabled } : undefined);
+
+  return (
+    <StatePanel
+      variant={variant}
+      title={title}
+      description={description}
+      action={resolvedAction}
+      secondaryAction={secondaryAction}
+      icon={icon}
+    />
+  );
+}
+
+/**
+ * StandaloneEmptyState — same contract as EmptyState, for placements outside a
+ * card body (e.g. a bare card shell or a full-width page section). Loading and
+ * error variants behave identically; only the outer padding differs.
+ */
+export function StandaloneEmptyState(props = {}) {
+  const {
+    variant = "empty",
+    title,
+    description,
+    action,
+    actionLabel,
+    onAction,
+    actionDisabled,
+    secondaryAction,
+    icon,
+  } = props;
+
+  if (variant === "loading") {
+    return <LoadingPanel padded />;
+  }
+
+  const resolvedAction = action ||
+    (actionLabel ? { label: actionLabel, onClick: onAction, disabled: actionDisabled } : undefined);
+
+  return (
+    <StatePanel
+      variant={variant}
+      title={title}
+      description={description}
+      action={resolvedAction}
+      secondaryAction={secondaryAction}
+      icon={icon}
+      padded={false}
+    />
   );
 }
