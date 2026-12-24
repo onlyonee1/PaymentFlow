@@ -12,6 +12,30 @@ const SEVERITY_META = {
   info:     { color: 'var(--success)', bg: 'var(--success-bg)', label: 'Info' },
 };
 
+const GROUP_MAP = {
+  'payment.confirmed': 'Payments',
+  'payment.failed': 'Payments',
+  'dispute.created': 'Disputes',
+  'dispute.updated': 'Disputes',
+  'admin.broadcast': 'Admin',
+};
+const GROUP_ORDER = ['Disputes', 'Payments', 'Admin', 'Other'];
+
+function groupNotifications(notifications) {
+  const groups = {};
+  for (const notif of notifications) {
+    const groupName = GROUP_MAP[notif.type] || 'Other';
+    if (!groups[groupName]) groups[groupName] = [];
+    groups[groupName].push(notif);
+  }
+  return GROUP_ORDER.filter((g) => groups[g]).map((g) => ({
+    name: g,
+    notifications: groups[g],
+    total: groups[g].length,
+    unread: groups[g].filter((n) => !n.read).length,
+  }));
+}
+
 function BellIcon() {
   return (
     <svg
@@ -122,6 +146,7 @@ export default function NotificationCenter() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [groupBy, setGroupBy] = useState(false);
 
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
@@ -459,6 +484,43 @@ export default function NotificationCenter() {
           background: var(--success);
           border-radius: 0 2px 2px 0;
         }
+        .nc-item.unread.severity-warning::before { background: #f59e0b; }
+        .nc-item.unread.severity-critical::before { background: #ef4444; }
+        .nc-group-header {
+          display: flex;
+          align-items: center;
+          gap: 0.4rem;
+          padding: 0.4rem 0.75rem 0.2rem;
+          font-size: 0.72rem;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: rgba(255,255,255,0.35);
+          user-select: none;
+        }
+        .nc-group-count {
+          background: rgba(255,255,255,0.1);
+          border-radius: 99px;
+          padding: 0 5px;
+          font-size: 0.68rem;
+          font-weight: 600;
+          color: rgba(255,255,255,0.45);
+        }
+        .nc-group-unread {
+          background: rgba(52,211,153,0.15);
+          border-radius: 99px;
+          padding: 0 5px;
+          font-size: 0.68rem;
+          font-weight: 600;
+          color: #34d399;
+        }
+        .nc-deep-link-hint {
+          font-size: 0.75rem;
+          color: rgba(255,255,255,0.3);
+          margin-left: auto;
+          flex-shrink: 0;
+          line-height: 1;
+        }
         .nc-dot {
           width: 24px; height: 24px;
           border-radius: 6px;
@@ -598,6 +660,13 @@ export default function NotificationCenter() {
               >
                 Unread only
               </button>
+              <button
+                className={`nc-filter-btn${groupBy ? ' active' : ''}`}
+                onClick={() => setGroupBy((v) => !v)}
+                aria-pressed={groupBy}
+              >
+                Group
+              </button>
               {unreadCount > 0 && (
                 <button className="nc-btn" onClick={markAllRead}>
                   Mark all as read
@@ -626,13 +695,66 @@ export default function NotificationCenter() {
               <div className="nc-error" role="alert">{error}</div>
             ) : notifications.length === 0 ? (
               <div className="nc-empty">No notifications</div>
+            ) : groupBy ? (
+              groupNotifications(notifications).map((group) => (
+                <div key={group.name}>
+                  <div className="nc-group-header">
+                    {group.name}
+                    <span className="nc-group-count">{group.total}</span>
+                    {group.unread > 0 && (
+                      <span className="nc-group-unread">{group.unread} unread</span>
+                    )}
+                  </div>
+                  {group.notifications.map((notif) => {
+                    const sev = SEVERITY_META[notif.severity] || SEVERITY_META.info;
+                    return (
+                      <div
+                        key={notif._id}
+                        className={`nc-item${!notif.read ? ' unread' : ''} severity-${notif.severity || 'info'}`}
+                        role="listitem"
+                        onClick={() => handleNotificationClick(notif)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleNotificationClick(notif);
+                          }
+                        }}
+                        tabIndex={0}
+                        aria-label={`${notif.title}: ${notif.message}${!notif.read ? ' — unread' : ''}`}
+                      >
+                        <div className="nc-dot" aria-hidden="true">
+                          <NotificationTypeIcon type={notif.type} />
+                        </div>
+                        <div className="nc-body">
+                          <div className="nc-item-title">
+                            {notif.title}
+                            {notif.deepLink && (
+                              <span className="nc-deep-link-hint" aria-hidden="true"> →</span>
+                            )}
+                          </div>
+                          <div className="nc-item-msg">{notif.message}</div>
+                          <div className="nc-item-footer">
+                            <span
+                              className="nc-severity-tag"
+                              style={{ background: sev.bg, color: sev.color }}
+                            >
+                              {sev.label}
+                            </span>
+                            <TimeAgo date={notif.createdAt} timeZone={timeZone} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))
             ) : (
               notifications.map((notif) => {
                 const sev = SEVERITY_META[notif.severity] || SEVERITY_META.info;
                 return (
                   <div
                     key={notif._id}
-                    className={`nc-item${!notif.read ? ' unread' : ''}`}
+                    className={`nc-item${!notif.read ? ' unread' : ''} severity-${notif.severity || 'info'}`}
                     role="listitem"
                     onClick={() => handleNotificationClick(notif)}
                     onKeyDown={(e) => {
@@ -648,7 +770,12 @@ export default function NotificationCenter() {
                       <NotificationTypeIcon type={notif.type} />
                     </div>
                     <div className="nc-body">
-                      <div className="nc-item-title">{notif.title}</div>
+                      <div className="nc-item-title">
+                        {notif.title}
+                        {notif.deepLink && (
+                          <span className="nc-deep-link-hint" aria-hidden="true"> →</span>
+                        )}
+                      </div>
                       <div className="nc-item-msg">{notif.message}</div>
                       <div className="nc-item-footer">
                         <span
