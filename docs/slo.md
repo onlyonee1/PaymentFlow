@@ -12,3 +12,5 @@ A 99.9% target allows 43.2 minutes of equivalent full outage per 30 days, or abo
 Prometheus pages when both the five-minute and one-hour windows exceed 14.4× burn. It warns when both the 30-minute and six-hour windows exceed 6× burn. The five-minute error-rate warning tracks the immediate target independently. The provisioned Grafana SLO dashboard shows the rolling budget remaining, burn rates, and endpoint latency. [Google SRE Workbook](https://sre.google/workbook/alerting-on-slos/)
 
 The [staging baseline record](performance/baseline-2026-11-23.md) is awaiting measurements and team-lead approval. See [SLO definitions](slo-definitions.md) for the operational objectives and runbooks.
+
+> **Note:** This page is a summary view. For the full detail on each SLO — including exact PromQL recording rules, Grafana dashboard panel names, error-budget computation, and alert rule cross-references with their `slo:` and `category: slo` labels — see [`docs/slo-definitions.md`](slo-definitions.md).

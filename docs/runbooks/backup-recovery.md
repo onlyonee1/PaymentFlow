@@ -5,6 +5,87 @@ repository and the recovery targets that still need operational validation.
 It is for the on-call platform/database operator. Do not treat an untested
 target as a production guarantee.
 
+## Recovery objectives
+
+This section defines the tiered recovery time objectives (RTO) and recovery
+point objectives (RPO) for each system component. These targets reflect the
+current implementation; caveats note where a gap between the target and the
+operational reality exists.
+
+### Tier definitions
+
+| Tier | Description | RTO | RPO | Rationale |
+|------|-------------|-----|-----|-----------|
+| Tier 1 — Core database | MongoDB school, student, payment, and dispute records | 4 hours | 24 hours | Daily archive cadence; local-only storage is a known gap — see caveat |
+| Tier 2 — Redis queues | In-flight payment verifications and retry queue | 30 minutes | 0 (data is reconstructable from Stellar chain) | Redis state is ephemeral; Horizon polling reconstructs pending confirmations |
+| Tier 3 — Stellar settlement state | On-chain confirmed payments | N/A — Stellar ledger is authoritative | 0 (ledger is permanent) | Stellar records are the source of truth; loss is not possible |
+| Tier 4 — Webhook delivery queue | Outbound webhook events pending retry | 1 hour | Last confirmed delivery timestamp (up to 24 h) | Queued webhooks not yet flushed to disk are lost on host failure |
+
+### Data-loss windows
+
+**Queued webhooks.** Webhook events are written to MongoDB before dispatch;
+events pending in memory but not yet written to MongoDB can be lost if the
+host fails before the write completes. The worst-case data-loss window equals
+the time since the last successful MongoDB write, up to the 24-hour RPO. After
+recovery, operators should replay any webhook events whose delivery status
+in MongoDB is `pending` or `queued` to minimise missed notifications.
+
+**Stellar settlement state.** Confirmed payments recorded on the Stellar ledger
+carry zero data-loss risk. The ledger is immutable and permanently accessible;
+the Horizon polling service reconstructs pending confirmations on restart by
+re-querying Stellar for all payment records not yet marked confirmed in
+MongoDB. No manual intervention is required to recover on-chain settlement
+state.
+
+### Recovery drill procedure
+
+At least once per quarter, an operator must run a timed restore drill on the
+staging environment. Steps:
+
+1. Record the drill start time (ISO-8601 UTC) and the operator name.
+2. Run an isolated restore from the latest verified archive following the
+   [Restore procedure](#restore-procedure) section below.
+3. Apply any pending migrations and start the application against the restored
+   database.
+4. Record the time each step completes and the total elapsed time from start
+   to application health.
+
+**Pass criteria** — the drill passes only if all of the following hold:
+
+- (a) The isolated restore completes within the Tier 1 RTO of 4 hours from
+  drill start to confirmed application health check.
+- (b) Restored collection counts match the archive manifest within 0.1%.
+- (c) At least one representative payment record and one school record are
+  verified present by direct query.
+- (d) The drill start time, end time, elapsed duration, and pass/fail outcome
+  are recorded in the ops log.
+
+**Fail criteria** — the drill fails and must be re-run if:
+
+- Any step takes longer than its target, or the total elapsed time exceeds the
+  Tier 1 RTO of 4 hours.
+- Record counts fall outside the 0.1% tolerance.
+- Any data integrity check produces an error or unexpected result.
+
+A failed drill must be reported to the Database/Platform Owner immediately and
+rescheduled within two weeks.
+
+### Escalation contacts and decision authority
+
+| Role | Decision authority | Contact channel |
+|------|-------------------|----------------|
+| **Database/Platform Owner** | Approve restore to production; declare an RPO breach | `#db-on-call` |
+| **Engineering Lead** | Approve maintenance window; waive feature freeze during recovery | `#backend-on-call` |
+| **Incident Commander** | Coordinates drill and production restore; makes go/no-go calls | `#incidents` |
+| **On-call database operator** | Executes backup and restore scripts; performs drill | `#db-on-call` |
+
+**Tier 1 RPO breach escalation.** If confirmed data loss exceeds 24 hours
+(i.e. the most recent verified archive is older than 24 hours at the time of
+the incident), the Database/Platform Owner must be notified within 1 hour of
+that determination, regardless of the time of day.
+
+---
+
 ## Current safeguards and production gaps
 
 | Area | Implemented behavior | Operational caveat |
