@@ -1,17 +1,25 @@
 name: Deploy — Staging
 
 on:
-  push:
+  # Only promote images to staging after the container vulnerability scan
+  # passes on main.  This ensures no image with an unfixed CRITICAL or HIGH
+  # CVE ships to staging (or, transitively, production).
+  workflow_run:
+    workflows: ["Container Image Vulnerability Scan"]
+    types: [completed]
     branches: [main]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  IMAGE_TAG: sha-${{ github.sha }}
+  IMAGE_TAG: sha-${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   deploy-staging:
     name: Deploy to staging
     runs-on: ubuntu-latest
+    # Only run when the upstream container scan workflow succeeded.
+    # A failed or cancelled scan workflow skips the deploy entirely.
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     environment:
       name: staging
       url: https://staging.paymentflow.app

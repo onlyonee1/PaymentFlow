@@ -2,6 +2,8 @@ name: Container Image Vulnerability Scan
 
 # Scans backend and frontend Docker images for CRITICAL and HIGH CVEs using Trivy.
 # Results are uploaded to the GitHub Security tab (Code scanning alerts) via SARIF.
+# A JSON summary with severity labels is uploaded as a triage artifact so the
+# security dashboard can consume it without re-running the workflow.
 #
 # Trigger strategy:
 #   • push / pull_request to main — gate every code change before it ships
@@ -14,6 +16,7 @@ name: Container Image Vulnerability Scan
 #   • MEDIUM / LOW — tracked in SARIF results but non-blocking
 #
 # Exception process: docs/container-security.md#exception-process
+# Triage dashboard: Security → Code scanning alerts → filter by tool "Trivy"
 # False-positive suppression: add a .trivyignore entry (docs/container-security.md#suppressing-false-positives)
 
 on:
@@ -47,8 +50,8 @@ jobs:
       - name: Build backend Docker image
         run: docker build -t paymentflow/backend:scan ./backend
 
-      - name: Scan backend image with Trivy
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+      - name: Scan backend image with Trivy (SARIF — gate on CRITICAL/HIGH with fix)
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: paymentflow/backend:scan
           format: 'sarif'
@@ -57,6 +60,39 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
+      - name: Scan backend image with Trivy (JSON — all severities for triage dashboard)
+        if: always()
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: paymentflow/backend:scan
+          format: 'json'
+          output: 'trivy-backend.json'
+          severity: 'CRITICAL,HIGH,MEDIUM,LOW'
+          exit-code: '0'
+          ignore-unfixed: false
+
+      - name: Annotate Job Summary with severity-labelled triage table
+        if: always()
+        run: |
+          echo "## 🔍 Backend Image — Vulnerability Triage" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f trivy-backend.json ]; then
+            echo "_No scan output found._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Print per-severity counts as a markdown table
+          echo "| Severity | Count |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          for sev in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+            count=$(jq --arg s "$sev" \
+              '[.Results[]?.Vulnerabilities[]? | select(.Severity == $s)] | length' \
+              trivy-backend.json 2>/dev/null || echo 0)
+            echo "| $sev | $count |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "_Full results in the \`trivy-backend-sarif\` and \`trivy-backend-json\` artifacts (retained 30 days)._" >> "$GITHUB_STEP_SUMMARY"
+          echo "_Code scanning alerts visible in Security → Code scanning alerts → filter by Trivy._" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload backend SARIF to GitHub Security tab
         if: always()
         uses: github/codeql-action/upload-sarif@v3
@@ -64,12 +100,20 @@ jobs:
           sarif_file: 'trivy-backend.sarif'
           category: 'container-backend'
 
-      - name: Upload backend scan results as artifact
+      - name: Upload backend SARIF artifact (30-day retention)
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: trivy-backend-sarif
           path: trivy-backend.sarif
+          retention-days: 30
+
+      - name: Upload backend JSON triage artifact (30-day retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-backend-json
+          path: trivy-backend.json
           retention-days: 30
 
   # ─────────────────────────────────────────────────────────────────────────────
@@ -93,8 +137,8 @@ jobs:
             -t paymentflow/frontend:scan \
             ./frontend
 
-      - name: Scan frontend image with Trivy
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # v0.28.0
+      - name: Scan frontend image with Trivy (SARIF — gate on CRITICAL/HIGH with fix)
+        uses: aquasecurity/trivy-action@0.28.0
         with:
           image-ref: paymentflow/frontend:scan
           format: 'sarif'
@@ -103,6 +147,38 @@ jobs:
           exit-code: '1'
           ignore-unfixed: true
 
+      - name: Scan frontend image with Trivy (JSON — all severities for triage dashboard)
+        if: always()
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: paymentflow/frontend:scan
+          format: 'json'
+          output: 'trivy-frontend.json'
+          severity: 'CRITICAL,HIGH,MEDIUM,LOW'
+          exit-code: '0'
+          ignore-unfixed: false
+
+      - name: Annotate Job Summary with severity-labelled triage table
+        if: always()
+        run: |
+          echo "## 🔍 Frontend Image — Vulnerability Triage" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -f trivy-frontend.json ]; then
+            echo "_No scan output found._" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "| Severity | Count |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|----------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          for sev in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+            count=$(jq --arg s "$sev" \
+              '[.Results[]?.Vulnerabilities[]? | select(.Severity == $s)] | length' \
+              trivy-frontend.json 2>/dev/null || echo 0)
+            echo "| $sev | $count |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "_Full results in the \`trivy-frontend-sarif\` and \`trivy-frontend-json\` artifacts (retained 30 days)._" >> "$GITHUB_STEP_SUMMARY"
+          echo "_Code scanning alerts visible in Security → Code scanning alerts → filter by Trivy._" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload frontend SARIF to GitHub Security tab
         if: always()
         uses: github/codeql-action/upload-sarif@v3
@@ -110,7 +186,7 @@ jobs:
           sarif_file: 'trivy-frontend.sarif'
           category: 'container-frontend'
 
-      - name: Upload frontend scan results as artifact
+      - name: Upload frontend SARIF artifact (30-day retention)
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -118,10 +194,19 @@ jobs:
           path: trivy-frontend.sarif
           retention-days: 30
 
+      - name: Upload frontend JSON triage artifact (30-day retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-frontend-json
+          path: trivy-frontend.json
+          retention-days: 30
+
   # ─────────────────────────────────────────────────────────────────────────────
-  # Gate job — used as a single required status check for branch protection.
-  # Add "scan-gate" to the required status checks in the repository settings
-  # rather than adding each individual scan job separately.
+  # Gate job — single required status check for branch protection.
+  # Add "Container scan gate" to required status checks in repository settings.
+  # The deploy pipeline (deploy-staging.yml) also requires this workflow to
+  # pass via workflow_run before images are promoted to staging/production.
   # ─────────────────────────────────────────────────────────────────────────────
   scan-gate:
     name: Container scan gate
@@ -130,4 +215,6 @@ jobs:
 
     steps:
       - name: All container scans passed
-        run: echo "Backend and frontend container scans completed with no CRITICAL or HIGH unfixed CVEs."
+        run: |
+          echo "Backend and frontend container scans completed with no CRITICAL or HIGH unfixed CVEs."
+          echo "Images are cleared for promotion to staging and production."

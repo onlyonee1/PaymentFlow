@@ -12,12 +12,58 @@ Every push and pull request targeting `main`, plus a weekly scheduled run, trigg
 2. Scans each image with **[Trivy](https://github.com/aquasecurity/trivy)** (pinned to `aquasecurity/trivy-action@0.28.0`).
 3. Emits results in **SARIF** (Static Analysis Results Interchange Format) and uploads them to the **GitHub Security tab** (Security → Code scanning alerts), where they persist indefinitely.
 4. Also uploads the raw SARIF file as a build artifact (retained for **30 days**) for offline review.
+5. Produces a **JSON triage artifact** (`trivy-backend-json` / `trivy-frontend-json`) containing all findings across all severities — consumed by the triage dashboard (see [Triage Dashboard](#triage-dashboard)).
+6. Annotates the **GitHub Actions Job Summary** with a per-severity count table so reviewers can assess severity distribution without downloading artifacts.
 
 The backend and frontend scans run as **parallel jobs** (`scan-backend`, `scan-frontend`) so a failure is immediately attributed to the correct image. A `scan-gate` job that `needs` both scan jobs acts as the single required status check for branch protection.
 
+The **deploy-staging** workflow triggers only after this workflow completes successfully (`workflow_run` on `Container Image Vulnerability Scan`). This means no image with an unfixed CRITICAL or HIGH CVE can reach staging or, transitively, production.
+
+## Triage Dashboard
+
+Findings are surfaced in three places:
+
+| Location | What it shows | Access |
+|----------|--------------|--------|
+| **GitHub Actions Job Summary** | Per-severity count table (CRITICAL / HIGH / MEDIUM / LOW / UNKNOWN) for each image, rendered on every workflow run | Actions → select run → Summary |
+| **GitHub Security tab → Code scanning alerts** | Full CVE details, affected package, severity label, and remediation status | Security → Code scanning alerts → filter by tool **Trivy** |
+| **Triage JSON artifacts** (`trivy-backend-json`, `trivy-frontend-json`) | Machine-readable JSON with all findings across all severities, retained 30 days | Actions → select run → Artifacts |
+
+### Reading the Triage Table
+
+The Job Summary table on each scan run lists:
+
+| Severity | Meaning | Pipeline action |
+|----------|---------|----------------|
+| **CRITICAL** | Highest-impact CVE with a known exploit path | Blocks the build; must fix or add an approved exception |
+| **HIGH** | Significant impact, exploit path may require specific conditions | Blocks the build unless an exception exists in `security-exceptions.json` |
+| **MEDIUM** | Moderate impact or limited exploitability | Non-blocking; review within 30 days |
+| **LOW** | Minimal impact or requires unusual preconditions | Non-blocking; fix opportunistically |
+| **UNKNOWN** | Scanner could not determine severity | Review manually |
+
+The JSON artifact contains a `Results` array where each finding includes `"Severity"`, `"VulnerabilityID"`, `"PkgName"`, `"InstalledVersion"`, and `"FixedVersion"`. Filter by severity for systematic triage:
+
+```bash
+# Download artifact with `gh run download`, then:
+jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' trivy-backend.json
+jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH") | {id: .VulnerabilityID, pkg: .PkgName, fix: .FixedVersion}]' trivy-backend.json
+```
+
 ---
 
-## Severity Thresholds
+## Triage Workflow
+
+When a scan fails (CRITICAL or HIGH finding with a fix available):
+
+1. **Identify the finding** — open the failing workflow run, read the Job Summary triage table, then click through to Security → Code scanning alerts for full details.
+2. **Check if a fix is available** — the alert shows `FixedVersion`. If a fix exists, upgrade the base image or the affected package.
+3. **Apply the fix** — update the `FROM` line in the relevant `Dockerfile` to a patched base image, or pin the affected package to a safe version.
+4. **Re-run the workflow** — push the fix; the scan must pass the `scan-gate` job before staging deploy is triggered.
+5. **If no fix is available** (zero-day or unpatched upstream) — follow the [Exception Process](#exception-process) below.
+
+---
+
+
 
 | Severity | Action |
 |----------|--------|
