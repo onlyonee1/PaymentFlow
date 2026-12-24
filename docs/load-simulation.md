@@ -86,14 +86,35 @@ Reports are written to `reports/loadsim/` as JSON summaries.
 
 ## Pre-seeding test data
 
-The load scripts draw from a pool of 500 pre-seeded students under school
+The load scripts draw from a pool of pre-seeded students under school
 `SCH-LOAD-001`. Before running locally, seed that data:
 
 ```bash
 node scripts/seed-loadsim-data.js
 ```
 
-In CI this is done automatically by the workflow before k6 starts.
+> Known gap: this command and the CI workflow reference
+> `scripts/seed-loadsim-data.js`, which is not currently present in the
+> repository — seed with `node scripts/seed-test-data.js` (or
+> `scripts/seed-demo.js` for a richer corpus) until the loadsim seeder lands.
+> The committed baselines record this gap so a missing dataset cannot be
+> mistaken for a clean run.
+
+## Committed baselines
+
+Load simulation numbers are only useful next to a committed baseline. The
+baseline records — scenario definitions (payment creation, report generation,
+dashboard load), the dataset each scenario runs against, the environment and
+version manifest, and the percentile latencies (P50/P95/P99 plus worst rolling
+five-minute error rate) — live under [`docs/performance/`](../performance/README.md):
+
+- Index and re-baselining summary: [`docs/performance/README.md`](../performance/README.md)
+- Current staging baseline record: [`docs/performance/baseline-2026-11-23.md`](../performance/baseline-2026-11-23.md)
+
+When a new baseline is cut, update the *Current baseline* pointer in that README
+and the link above in the same commit; the re-baselining procedure (when a
+baseline is refreshed and how a >10 % P95 regression is handled) is defined in
+the baseline document itself.
 
 ## Index coverage
 
