@@ -12,6 +12,7 @@ import RequireAdmin from "../components/RequireAdmin";
 import EmptyState from "../components/EmptyState";
 import AccessiblePagination from "../components/AccessiblePagination";
 import DisputeStatusTracker from "../components/DisputeStatusTracker";
+import DisputeEvidenceChecklist from "../components/DisputeEvidenceChecklist";
 import { useTranslation } from "react-i18next";
 import TimestampDisplay, { DISPLAY_MODE } from "../components/TimestampDisplay";
 import { useAdminAuthContext } from "../hooks/AdminAuthContext";
@@ -45,10 +46,14 @@ function ResolveForm({ dispute, onResolved }) {
   const [status, setStatus]     = useState("resolved");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError]       = useState(null);
+  const [confirmed, setConfirmed] = useState(false);
+
+  const canSubmit = !!(note.trim()) && confirmed;
 
   async function handleSubmit(e) {
     e.preventDefault();
     if (!note.trim()) { setError(t("disputes.resolutionNoteRequired")); return; }
+    if (!confirmed) { setError(t("disputes.confirmationRequired", { defaultValue: "Please confirm the resolution before submitting." })); return; }
     setError(null);
     setSubmitting(true);
     try {
@@ -112,7 +117,7 @@ function ResolveForm({ dispute, onResolved }) {
         <label className="form-label">{t("disputes.resolutionNoteLabel")}</label>
         <textarea
           value={note}
-          onChange={e => setNote(e.target.value)}
+          onChange={e => { setNote(e.target.value); setConfirmed(false); }}
           maxLength={1000}
           rows={3}
           placeholder={t("disputes.resolutionNotePlaceholder")}
@@ -120,6 +125,40 @@ function ResolveForm({ dispute, onResolved }) {
           style={{ resize: "vertical" }}
         />
       </div>
+
+      {/* Review before submitting */}
+      {note.trim() && (
+        <div
+          style={{
+            border: "1px solid var(--border)",
+            borderRadius: 6,
+            padding: "0.75rem 0.875rem",
+            marginBottom: "0.875rem",
+            background: "rgba(255,255,255,0.025)",
+            fontSize: "0.8125rem",
+          }}
+        >
+          <div style={{ fontWeight: 600, marginBottom: "0.5rem", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", fontSize: "0.7rem" }}>
+            Review your submission
+          </div>
+          <div style={{ color: "var(--text)", marginBottom: "0.25rem" }}>
+            • <strong>Resolution:</strong> {status}
+          </div>
+          <div style={{ color: "var(--text)", marginBottom: "0.625rem", wordBreak: "break-word" }}>
+            • <strong>Note:</strong>{" "}
+            {note.trim().length > 100 ? note.trim().slice(0, 100) + "…" : note.trim()}
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer", fontSize: "0.8125rem", color: "var(--text)" }}>
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={e => setConfirmed(e.target.checked)}
+              style={{ width: 15, height: 15, cursor: "pointer" }}
+            />
+            I confirm this resolution is correct
+          </label>
+        </div>
+      )}
 
       {error && (
         <p role="alert" style={{ color: "var(--danger-text)", fontSize: "0.8125rem", marginBottom: "0.5rem" }}>
@@ -129,8 +168,9 @@ function ResolveForm({ dispute, onResolved }) {
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={submitting || !canSubmit}
         className="btn btn-primary"
+        style={{ opacity: (!canSubmit || submitting) ? 0.6 : 1, cursor: (!canSubmit || submitting) ? "not-allowed" : "pointer" }}
       >
         {submitting ? t("disputes.saving") : t("disputes.saveResolution")}
       </button>
@@ -208,6 +248,7 @@ function DisputeCard({ dispute, expanded, onToggle, onResolved }) {
                 <strong>{t("disputes.resolutionNotePrefix")}</strong>&nbsp;{dispute.resolutionNote}
               </div>
             )}
+            <DisputeEvidenceChecklist dispute={dispute} />
             {canResolve && <ResolveForm dispute={dispute} onResolved={onResolved} />}
           </div>
         )}
