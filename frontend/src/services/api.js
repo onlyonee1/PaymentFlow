@@ -229,6 +229,11 @@ export const getSchool = (slug) => api.get(`/schools/${slug}`);
 export const updateSchool = (slug, data, version) =>
   api.patch(`/schools/${slug}`, data, versionHeaders(version));
 
+// Payment intents — issue #871
+export const createPaymentIntent = (data) => api.post('/payments/intent', data);
+// Renew by creating a fresh intent for the same student/feeCategory
+export const renewPaymentIntent = (data) => api.post('/payments/intent', data);
+
 // Payment plans
 export const createPaymentPlan = (studentId, data) =>
   api.post(`/payment-plans/${studentId}`, data);
