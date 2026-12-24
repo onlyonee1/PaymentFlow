@@ -53,6 +53,24 @@ docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up
 Prometheus scrapes `/metrics` on the backend container. Grafana datasource is
 pre-provisioned via `monitoring/grafana/provisioning/datasources/`.
 
+### Dashboard-as-Code Policy
+
+All production dashboards are provisioned from files in `monitoring/grafana/dashboards/`.
+The Grafana provisioning config (`monitoring/grafana/provisioning/dashboards/dashboards.yml`)
+sets `allowUiUpdates: false`, so live edits do not persist across restarts.
+
+**Workflow for dashboard changes:**
+1. Edit the JSON file in `monitoring/grafana/dashboards/`.
+2. Run `node scripts/lint-grafana-dashboards.js` locally to validate.
+3. Run `node scripts/snapshot-grafana-dashboards.js` to update the snapshot.
+4. Open a pull request — the `Grafana Dashboards` CI workflow lints the JSON and
+   checks for drift against the committed snapshot.
+5. After merge, Grafana reloads from the provisioning path automatically.
+
+Manual edits in the Grafana UI are not persisted. Any divergence between the
+live Grafana state and the committed JSON files is considered drift and must be
+resolved by updating the JSON files and opening a PR.
+
 ---
 
 ## 2. Grafana Dashboards
