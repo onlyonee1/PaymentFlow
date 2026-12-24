@@ -87,15 +87,15 @@ const { auditContext } = require('../middleware/auditContext');
 
 /**
  * @swagger
- * /api/schools/{schoolId}:
+ * /api/schools/{schoolSlug}:
  *   get:
- *     summary: Get a school by ID
+ *     summary: Get a school by slug
  *     operationId: getSchool
  *     tags:
  *       - Schools
  *     parameters:
  *       - in: path
- *         name: schoolId
+ *         name: schoolSlug
  *         required: true
  *         schema:
  *           type: string
@@ -117,7 +117,7 @@ const { auditContext } = require('../middleware/auditContext');
  *       - BearerAuth: []
  *     parameters:
  *       - in: path
- *         name: schoolId
+ *         name: schoolSlug
  *         required: true
  *         schema:
  *           type: string
@@ -149,7 +149,7 @@ const { auditContext } = require('../middleware/auditContext');
  *       - BearerAuth: []
  *     parameters:
  *       - in: path
- *         name: schoolId
+ *         name: schoolSlug
  *         required: true
  *         schema:
  *           type: string
@@ -164,7 +164,7 @@ const { auditContext } = require('../middleware/auditContext');
 
 /**
  * @swagger
- * /api/schools/{schoolId}/settings:
+ * /api/schools/{schoolSlug}/settings:
  *   get:
  *     summary: Get per-school settings overrides
  *     operationId: getSchoolSettings
@@ -174,7 +174,7 @@ const { auditContext } = require('../middleware/auditContext');
  *       - BearerAuth: []
  *     parameters:
  *       - in: path
- *         name: schoolId
+ *         name: schoolSlug
  *         required: true
  *         schema:
  *           type: string
@@ -194,7 +194,7 @@ const { auditContext } = require('../middleware/auditContext');
  *       - BearerAuth: []
  *     parameters:
  *       - in: path
- *         name: schoolId
+ *         name: schoolSlug
  *         required: true
  *         schema:
  *           type: string
@@ -284,7 +284,7 @@ router.get('/public/directory', async (req, res, next) => {
 
 // Admin-only write endpoints — require JWT auth
 router.post('/',                requireAdminAuth, auditContext, createSchool);
-router.patch('/:schoolId',      requireAdminAuth, auditContext, requireVersion, updateSchool);
+router.patch('/:schoolSlug',    requireAdminAuth, auditContext, requireVersion, updateSchool);
 router.delete('/:schoolSlug',     requireAdminAuth, auditContext, deactivateSchool);
 
 // Dedicated wallet-rotation endpoint — step-up auth + mandatory reason (#1387)

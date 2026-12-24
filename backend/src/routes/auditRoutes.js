@@ -12,6 +12,11 @@ const { validateAuditQuery, validatePagination } = require('../middleware/valida
 router.use(resolveSchool);
 router.use(requireAdminAuth);
 
+// Issue #944 — route inventory drift fix: the OpenAPI spec documents
+// GET /api/audit (operationId getAuditLogs) and the controller endpoint
+// exists, but no registration mounted it, so the documented path 404'd.
+router.get('/', validateAuditQuery, getAuditLogsEndpoint);
+
 /**
  * @swagger
  * /api/audit:

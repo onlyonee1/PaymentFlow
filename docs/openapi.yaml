@@ -349,15 +349,15 @@ paths:
           description: Unauthorized
         '409':
           description: School slug already exists
-  '/api/schools/{schoolId}':
+  '/api/schools/{schoolSlug}':
     get:
-      summary: Get a school by ID
+      summary: Get a school by slug
       operationId: getSchool
       tags:
         - Schools
       parameters:
         - in: path
-          name: schoolId
+          name: schoolSlug
           required: true
           schema:
             type: string
@@ -379,7 +379,7 @@ paths:
         - BearerAuth: []
       parameters:
         - in: path
-          name: schoolId
+          name: schoolSlug
           required: true
           schema:
             type: string
@@ -411,7 +411,7 @@ paths:
         - BearerAuth: []
       parameters:
         - in: path
-          name: schoolId
+          name: schoolSlug
           required: true
           schema:
             type: string
@@ -422,7 +422,7 @@ paths:
           description: Unauthorized
         '404':
           description: School not found
-  '/api/schools/{schoolId}/settings':
+  '/api/schools/{schoolSlug}/settings':
     get:
       summary: Get per-school settings overrides
       operationId: getSchoolSettings
@@ -432,7 +432,7 @@ paths:
         - BearerAuth: []
       parameters:
         - in: path
-          name: schoolId
+          name: schoolSlug
           required: true
           schema:
             type: string
@@ -452,7 +452,7 @@ paths:
         - BearerAuth: []
       parameters:
         - in: path
-          name: schoolId
+          name: schoolSlug
           required: true
           schema:
             type: string
