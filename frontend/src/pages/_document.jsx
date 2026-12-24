@@ -20,6 +20,7 @@ export default function Document() {
     <Html>
       <Head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <link rel="stylesheet" href="/styles/print.css" media="print" />
       </Head>
       <body>
         <Main />

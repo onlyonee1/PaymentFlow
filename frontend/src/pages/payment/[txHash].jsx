@@ -246,7 +246,9 @@ function PaymentHero({ payment }) {
           </div>
 
           {/* Amount — primary emphasis */}
-          <div style={{
+          <div
+            data-print="amount"
+            style={{
             fontSize: "2.25rem",
             fontWeight: 800,
             color: "var(--text)",
@@ -629,9 +631,9 @@ function PaymentDetailContent({ studentId, txHash }) {
         }
       `}</style>
 
-      <div className="page-wrap">
+      <div className="page-wrap payment-detail-wrap">
         {/* Back navigation */}
-        <div style={{ marginBottom: "1rem" }}>
+        <div style={{ marginBottom: "1rem" }} data-print="hidden">
           <button
             onClick={() => router.back()}
             style={{
@@ -753,6 +755,17 @@ function PaymentDetailContent({ studentId, txHash }) {
             {payment.status === PAYMENT_STATUS.SUCCESS && (
               <div style={{ marginBottom: "1rem" }}>
                 <ReceiptDownloadButton txHash={payment.txHash} />
+                <button
+                  type="button"
+                  data-print="hidden"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => window.print()}
+                  aria-label="Print or save receipt as PDF"
+                  style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}
+                >
+                  <span aria-hidden="true">🖨</span>
+                  Print Receipt
+                </button>
               </div>
             )}
             <ActionPanel payment={payment} onActionComplete={load} />

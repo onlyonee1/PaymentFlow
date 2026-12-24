@@ -1,0 +1,289 @@
+/**
+ * Print styles for payment receipts (issue #970).
+ *
+ * Applied via <link media="print"> or @import in _document.jsx.
+ * Uses @media print to scope all rules so they never affect screen rendering.
+ *
+ * Design decisions:
+ *  - 12pt body text on A4 / Letter with 1.5cm margins
+ *  - All monetary lines, reference codes, and status badges remain visible
+ *  - Interactive chrome (navbar, buttons, filters, sidebars) is hidden
+ *  - Page breaks defined so the receipt header + summary never split across pages
+ *  - Colour fills and gradients removed to conserve ink; borders use black
+ */
+
+@media print {
+  /* ── Page setup ──────────────────────────────────────────────────────── */
+  @page {
+    size: A4 portrait;
+    margin: 1.5cm 1.5cm 2cm 1.5cm;
+  }
+
+  /* Base typography */
+  html, body {
+    font-family: "Georgia", "Times New Roman", serif;
+    font-size: 12pt;
+    line-height: 1.5;
+    color: #000;
+    background: #fff !important;
+  }
+
+  /* ── Hide interactive chrome ─────────────────────────────────────────── */
+
+  /* Navigation and layout chrome */
+  nav,
+  .navbar,
+  .bottom-nav,
+  .sidebar,
+  .sidebar-nav,
+  .sse-banner,
+  .offline-banner,
+  .testnet-banner,
+  .network-status-banner,
+  .sync-button,
+  .table-density-control,
+  [data-print="hidden"],
+  [aria-label="Analytics Filters and Controls"] {
+    display: none !important;
+  }
+
+  /* Buttons — hide all except explicitly marked print-visible */
+  button:not([data-print="visible"]),
+  .btn:not([data-print="visible"]),
+  .btn-primary:not([data-print="visible"]),
+  .btn-ghost:not([data-print="visible"]),
+  .btn-secondary:not([data-print="visible"]),
+  .btn-danger:not([data-print="visible"]),
+  .receipt-download-btn,
+  .ReceiptDownloadButton {
+    display: none !important;
+  }
+
+  /* Action rows, dispute/refund panels, filter toolbars */
+  .toolbar,
+  .filter-row,
+  .action-panel,
+  .dispute-actions,
+  .refund-actions,
+  [data-role="actions"],
+  .page-hero-actions {
+    display: none !important;
+  }
+
+  /* Pagination controls */
+  .pagination,
+  .page-btn,
+  .pagination-row {
+    display: none !important;
+  }
+
+  /* ── Receipt-specific layout ─────────────────────────────────────────── */
+
+  /* Wrapper: remove max-width constraint and padding for print */
+  .page-wrap,
+  .receipt-wrap,
+  .payment-detail-wrap {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* Page hero: retain school name and reference, simplify */
+  .page-hero {
+    border: none !important;
+    background: none !important;
+    padding: 0 0 1rem !important;
+    margin-bottom: 1rem !important;
+    border-bottom: 1px solid #000 !important;
+    box-shadow: none !important;
+  }
+
+  .page-hero h1,
+  .page-hero .hero-title {
+    font-size: 18pt !important;
+    font-weight: bold !important;
+    color: #000 !important;
+  }
+
+  .page-hero .hero-eyebrow,
+  .page-hero .hero-subtitle {
+    font-size: 10pt !important;
+    color: #333 !important;
+  }
+
+  /* ── Cards and detail sections ────────────────────────────────────────── */
+
+  .card {
+    border: 1px solid #ccc !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+    margin-bottom: 0.75rem !important;
+  }
+
+  .card-header {
+    background: none !important;
+    border-bottom: 1px solid #ccc !important;
+    padding: 0.4rem 0.6rem !important;
+    font-weight: bold !important;
+    font-size: 11pt !important;
+    color: #000 !important;
+  }
+
+  .card-body {
+    padding: 0.5rem 0.6rem !important;
+  }
+
+  /* ── Monetary lines — always visible ─────────────────────────────────── */
+
+  /* Ensure amount/fee rows in detail tables are never clipped */
+  .receipt-amount,
+  .payment-amount,
+  .fee-row,
+  [data-print="amount"],
+  td:has(> .amount),
+  .amount {
+    font-weight: bold !important;
+    color: #000 !important;
+    font-size: 12pt !important;
+  }
+
+  /* ── Data tables ─────────────────────────────────────────────────────── */
+
+  .data-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 10pt !important;
+    page-break-inside: auto;
+  }
+
+  .data-table th,
+  .data-table td {
+    border: 1px solid #ccc !important;
+    padding: 0.3rem 0.5rem !important;
+    text-align: left !important;
+    color: #000 !important;
+    background: #fff !important;
+  }
+
+  .data-table th {
+    background: #f0f0f0 !important;
+    font-weight: bold !important;
+  }
+
+  .data-table tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  /* ── Status badges — retain text, strip colour fill ─────────────────── */
+
+  .badge,
+  .status-badge {
+    border: 1px solid #666 !important;
+    background: none !important;
+    color: #000 !important;
+    padding: 1px 4px !important;
+    font-size: 9pt !important;
+    border-radius: 3px !important;
+  }
+
+  /* ── Transaction hash and reference codes ────────────────────────────── */
+
+  .tx-hash,
+  .reference-code,
+  .mono,
+  code,
+  [class*="hash"],
+  [class*="txHash"],
+  [class*="reference"] {
+    font-family: "Courier New", Courier, monospace !important;
+    font-size: 9pt !important;
+    word-break: break-all !important;
+    color: #000 !important;
+    background: #f9f9f9 !important;
+    border: 1px solid #ddd !important;
+    padding: 1px 3px !important;
+    border-radius: 2px !important;
+  }
+
+  /* ── Page breaks ─────────────────────────────────────────────────────── */
+
+  /* Receipt header + summary: keep together on first page */
+  .receipt-header,
+  .payment-summary,
+  .status-hero,
+  .hero-section {
+    page-break-after: avoid;
+    break-after: avoid;
+  }
+
+  /* Section headings: never orphan a heading at the bottom of a page */
+  h1, h2, h3, h4 {
+    page-break-after: avoid;
+    break-after: avoid;
+    color: #000 !important;
+  }
+
+  /* Avoid page breaks inside important detail rows */
+  .detail-row,
+  .receipt-row,
+  tr {
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  /* ── Links — show URL for reference ──────────────────────────────────── */
+
+  /* Show Stellar Explorer links as text so printed receipt is verifiable */
+  a[href*="stellar.expert"]::after {
+    content: " (" attr(href) ")";
+    font-size: 8pt;
+    color: #333;
+    word-break: break-all;
+  }
+
+  /* But suppress decorative/nav links */
+  nav a::after,
+  .btn a::after,
+  a.btn::after {
+    content: "" !important;
+  }
+
+  /* ── Miscellaneous cleanup ────────────────────────────────────────────── */
+
+  /* Remove gradients and shadows */
+  * {
+    text-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Ensure full-width layout */
+  .container,
+  main,
+  #__next {
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* ── Print header / footer via page content ───────────────────────────── */
+
+  /* Add "RECEIPT" watermark-style label before the payment detail heading */
+  .payment-detail-wrap::before,
+  .receipt-wrap::before {
+    content: "PAYMENT RECEIPT";
+    display: block;
+    text-align: center;
+    font-size: 10pt;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: #666;
+    margin-bottom: 0.5rem;
+    border-bottom: 0.5pt solid #ccc;
+    padding-bottom: 0.25rem;
+  }
+}
