@@ -6,6 +6,8 @@ engineers know what to expect when upgrading to a new contract version.
 Backend event parsing lives in `backend/src/soroban/eventParser.js`.  Schema
 definitions are in `backend/src/soroban/eventSchemas.js`.
 
+For contract ABI versioning rules, worked event-evolution examples, and deployment registry updates, see [`docs/contract-versioning-policy.md`](contract-versioning-policy.md#worked-examples), [`docs/contract-interface-versioning.md`](contract-interface-versioning.md), and [`contracts/registry.json`](../contracts/registry.json).
+
 ---
 
 ## Schema Version 2

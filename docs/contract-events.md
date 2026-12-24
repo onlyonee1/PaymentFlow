@@ -36,6 +36,8 @@ The `schemaVersion` field is present in every event's data map.
 | Breaking field change or removal | Increment **major** `schemaVersion` integer; maintain the old version for one full release cycle; consumers **must** handle both |
 | New event type | Add section below; no version bump required if existing events are unchanged |
 
+See [`docs/contract-versioning-policy.md#example-3-event-field-addition-compatible-vs-breaking-event-evolution`](contract-versioning-policy.md#example-3-event-field-addition-compatible-vs-breaking-event-evolution), [`docs/event-schema-changelog.md`](event-schema-changelog.md), and [`contracts/registry.json`](../contracts/registry.json) for worked event-evolution examples and registry version bumps.
+
 ---
 
 ## Common topic structure

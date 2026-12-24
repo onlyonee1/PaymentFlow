@@ -2,8 +2,12 @@
 
 **Scope:** Soroban escrow contract interfaces, semantic compatibility rules,
 migration strategy, and deprecation timelines.  
-**Related:** `backend/src/services/contractInterfaceRegistry.js`,
-`docs/soroban-escrow-requirements.md`
+**Related:** [`backend/src/services/contractInterfaceRegistry.js`](../backend/src/services/contractInterfaceRegistry.js),
+[`docs/contract-versioning-policy.md`](contract-versioning-policy.md) (full upgrade policy, N / N-1 adapter, worked examples, and deprecation walkthrough),
+[`contracts/registry.json`](../contracts/registry.json) (deployed contract registry),
+[`contracts/registry.schema.json`](../contracts/registry.schema.json),
+[`docs/contract-events.md`](contract-events.md),
+[`docs/soroban-escrow-requirements.md`](soroban-escrow-requirements.md)
 
 ---
 
@@ -140,6 +144,8 @@ migration.
 | Renamed parameter | MAJOR bump; all clients must update | 1.x.x → 2.0.0 |
 | Removed entry point | MAJOR bump + 90-day deprecation period | 1.x.x → 2.0.0 |
 | Changed return type | MAJOR bump | 1.x.x → 2.0.0 |
+
+For end-to-end worked examples (additive entry-point addition, breaking signature change, event field evolution, [`contracts/registry.json`](../contracts/registry.json) bumps, and the 90-day deprecation walkthrough), see [`docs/contract-versioning-policy.md#worked-examples`](contract-versioning-policy.md#worked-examples).
 
 ---
 

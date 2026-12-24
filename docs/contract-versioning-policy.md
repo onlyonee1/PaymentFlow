@@ -3,11 +3,15 @@
 **Issue:** [#302](https://github.com/onlyonee1/PaymentFlow/issues/302)  
 **Scope:** Soroban contract interfaces, on-chain version storage, upgrade process,
 backend compatibility adapter, and minimum notice periods.  
-**Related:** `backend/src/services/contractInterfaceRegistry.js`,
-`backend/src/services/contractUpgradeControls.js`,
-`backend/src/services/contractVersionAdapter.js`,
-`docs/contract-interface-versioning.md`,
-`docs/soroban-escrow-requirements.md`
+**Related:** [`backend/src/services/contractInterfaceRegistry.js`](../backend/src/services/contractInterfaceRegistry.js),
+[`backend/src/services/contractUpgradeControls.js`](../backend/src/services/contractUpgradeControls.js),
+[`backend/src/services/contractVersionAdapter.js`](../backend/src/services/contractVersionAdapter.js),
+[`contracts/registry.json`](../contracts/registry.json),
+[`contracts/registry.schema.json`](../contracts/registry.schema.json),
+[`docs/contract-interface-versioning.md`](contract-interface-versioning.md),
+[`docs/contract-events.md`](contract-events.md),
+[`docs/event-schema-changelog.md`](event-schema-changelog.md),
+[`docs/soroban-escrow-requirements.md`](soroban-escrow-requirements.md)
 
 ---
 
@@ -21,7 +25,12 @@ backend compatibility adapter, and minimum notice periods.
 - [Minimum Notice Periods](#minimum-notice-periods)
 - [Backend Compatibility Adapter (N / N-1)](#backend-compatibility-adapter-n--n-1)
 - [Version Policy Decision Table](#version-policy-decision-table)
+- [Worked Examples](#worked-examples)
+  - [Example 1: Additive Entry-Point Change (MINOR: 1.0.0 -> 1.1.0)](#example-1-additive-entry-point-change-minor-100---110)
+  - [Example 2: Breaking Signature Change (MAJOR: 1.1.0 -> 2.0.0)](#example-2-breaking-signature-change-major-110---200)
+  - [Example 3: Event Field Addition (Compatible vs Breaking Event Evolution)](#example-3-event-field-addition-compatible-vs-breaking-event-evolution)
 - [Deprecation Timeline](#deprecation-timeline)
+  - [End-to-End Deprecation Window Walkthrough](#end-to-end-deprecation-window-walkthrough)
 - [Backend Client Responsibilities](#backend-client-responsibilities)
 - [Rollback Policy](#rollback-policy)
 - [Policy Exceptions and Overrides](#policy-exceptions-and-overrides)
@@ -340,6 +349,198 @@ An alert should fire when `supported="false"` count exceeds 0.
 
 ---
 
+## Worked Examples
+
+The three worked examples below demonstrate how entry-point and event-schema changes map to semantic version bumps, [`contracts/registry.json`](../contracts/registry.json) updates, [`contractInterfaceRegistry.js`](../backend/src/services/contractInterfaceRegistry.js) entries, and concrete consumer actions.
+
+### Example 1: Additive Entry-Point Change (MINOR: 1.0.0 -> 1.1.0)
+
+**Scenario:** Add a new read-only `getBatchStatus(escrowIds: Vec<BytesN<32>>)` entry point so the backend can query multiple escrow statuses in a single Soroban RPC simulation. All existing v1 entry points (`deposit`, `release`, `refund`, `dispute`, etc.) remain unchanged.
+
+#### Compatibility Classification & Registry Version Bumps
+
+| Artifact | Before (`1.0.0`) | After (`1.1.0`) | Notes |
+| --- | --- | --- | --- |
+| `contracts/registry.json` (`abiVersion`) | `"1.0.0"` (`active: true`) | Previous entry `"1.0.0"` set to `active: false`; new entry appended with `"abiVersion": "1.1.0"`, new `wasmHash`, `deployedAt`, `active: true` | Schema validated against [`contracts/registry.schema.json`](../contracts/registry.schema.json) |
+| `contractInterfaceRegistry.js` (`CONTRACT_VERSION`) | `'1.0.0'` | `'1.1.0'` | `isCompatibleUpgrade('1.0.0', '1.1.0')` returns `{ compatible: true, policy: 'additive' }` |
+| `INTERFACE_IDS` | 11 existing `*_V1` IDs | Existing IDs untouched; add `GET_BATCH_STATUS: 'IFACE_GET_BATCH_STATUS_V1'` | Existing interface IDs never change on a MINOR bump |
+| On-chain `version()` storage | `"1.0.0"` | `"1.1.0"` | Updated inside the WASM upgrade transaction |
+| Minimum notice period | — | **7 days** | Announced in `CHANGELOG.md` + `contract.version_changed` webhook |
+
+**`contracts/registry.json` diff (testnet example):**
+
+```json
+[
+  {
+    "network": "testnet",
+    "contractId": "CCBUSXG7VHO5RGNLBKJCBFGQGWQHQPNPQKZXYSWVFJNLPZGXYGXZUAAA",
+    "wasmHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "abiVersion": "1.0.0",
+    "deployedAt": "2024-01-01T00:00:00.000Z",
+    "active": false
+  },
+  {
+    "network": "testnet",
+    "contractId": "CCBUSXG7VHO5RGNLBKJCBFGQGWQHQPNPQKZXYSWVFJNLPZGXYGXZUAAA",
+    "wasmHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "abiVersion": "1.1.0",
+    "deployedAt": "2026-10-01T12:00:00.000Z",
+    "active": true
+  }
+]
+```
+
+#### Deployment Order
+
+1. Publish 7-day notice in `CHANGELOG.md` and emit `contract.version_changed` preview notice.
+2. Propose, approve (2-OWNER quorum), and deploy the `1.1.0` WASM to the contract.
+3. Update `contracts/registry.json` and `backend/src/services/contractInterfaceRegistry.js`.
+4. Deploy backend callers that opt into `getBatchStatus()` (can roll out at any time after Step 2).
+
+#### Required Consumer Actions
+
+| Consumer | Action Required | Breaking if Skipped? |
+| --- | --- | --- |
+| Existing backend services (`stellarService.js`) | None immediately — `assertVersionSupported('1.1.0')` succeeds because major version remains `1`. | No |
+| New batch-polling callers | Call `discoverInterfaces()` and verify `IFACE_GET_BATCH_STATUS_V1` is present before invoking `getBatchStatus()`. | Only if calling the new method against an older `1.0.0` deployment |
+| Off-chain event indexers | None — no existing event topic or data field changed. | No |
+| Webhook consumers | Optional: record new `abiVersion: "1.1.0"` upon receiving `contract.version_changed`. | No |
+
+---
+
+### Example 2: Breaking Signature Change (MAJOR: 1.1.0 -> 2.0.0)
+
+**Scenario:** Modify `deposit()` to require a `schoolId: Symbol` argument so a single multi-school escrow contract can isolate deposits per tenant (matching `buildersV2` in [`backend/src/services/contractVersionAdapter.js`](../backend/src/services/contractVersionAdapter.js)):
+
+- **v1 signature (`IFACE_DEPOSIT_V1`):** `deposit(payer, beneficiary, arbiter, amount, asset, memo, timeoutLedger)`
+- **v2 signature (`IFACE_DEPOSIT_V2`):** `deposit(payer, beneficiary, arbiter, schoolId, amount, asset, memo, timeoutLedger)`
+
+#### Compatibility Classification & Registry Version Bumps
+
+| Artifact | Before (`1.1.0`) | After (`2.0.0`) | Notes |
+| --- | --- | --- | --- |
+| `contracts/registry.json` (`abiVersion`) | `"1.1.0"` (`active: true`) | Mark `"1.1.0"` `active: false`; append `"abiVersion": "2.0.0"`, new `wasmHash`, `deployedAt`, `active: true` | Active entry reflects on-chain `version()` |
+| `contractInterfaceRegistry.js` (`CONTRACT_VERSION`) | `'1.1.0'` | `'2.0.0'` | `isCompatibleUpgrade('1.1.0', '2.0.0')` returns `{ compatible: false, policy: 'breaking' }` |
+| `INTERFACE_IDS` | `DEPOSIT: 'IFACE_DEPOSIT_V1'` | Mark `IFACE_DEPOSIT_V1` `deprecated: true, deprecatedAt: '<ISO>'`; add `DEPOSIT_V2: 'IFACE_DEPOSIT_V2'` (unchanged entry points stay `*_V1`) | Only changed entry points increment their `_V*` suffix |
+| `contractVersionAdapter.js` (`SUPPORTED_VERSIONS`) | `{ '1': buildersV1 }` | `{ '1': buildersV1, '2': buildersV2 }` | N / N-1 adapter supports both v1 and v2 during rollout |
+| Minimum notice period | — | **30 days** | GitHub issue + `CHANGELOG.md` (`## Breaking Changes`) + webhook + direct email |
+
+**`contracts/registry.json` diff (testnet example):**
+
+```json
+[
+  {
+    "network": "testnet",
+    "contractId": "CCBUSXG7VHO5RGNLBKJCBFGQGWQHQPNPQKZXYSWVFJNLPZGXYGXZUAAA",
+    "wasmHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "abiVersion": "1.1.0",
+    "deployedAt": "2026-10-01T12:00:00.000Z",
+    "active": false
+  },
+  {
+    "network": "testnet",
+    "contractId": "CCBUSXG7VHO5RGNLBKJCBFGQGWQHQPNPQKZXYSWVFJNLPZGXYGXZUAAA",
+    "wasmHash": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    "abiVersion": "2.0.0",
+    "deployedAt": "2026-11-20T12:00:00.000Z",
+    "active": true
+  }
+]
+```
+
+#### Deployment Order (Backend Adapter First)
+
+1. **T-30 days:** Open breaking-change GitHub issue, notify all registered integrators by email and webhook, and document migration steps in `CHANGELOG.md`.
+2. **T-7 days (Backend FIRST):** Deploy updated backend with `buildersV2` registered in `contractVersionAdapter.js` alongside `buildersV1` (N / N-1). While on-chain `version()` returns `"1.1.0"`, the adapter automatically invokes `buildersV1.buildDepositArgs(...)`.
+3. **T-0 (Contract cutover):** Propose upgrade via `proposeUpgrade()` with `fromVersion: '1.1.0', toVersion: '2.0.0'`, collect second OWNER approval (`UPGRADE_QUORUM = 2`), upload WASM, execute `contract.update()`, and update `contracts/registry.json` + `CONTRACT_VERSION = '2.0.0'`.
+4. **Immediate post-cutover:** On the next `getContractVersion()` check, the already-deployed backend observes `"2.0.0"` and seamlessly switches to `buildersV2.buildDepositArgs(...)` (passing `schoolId`) with zero downtime.
+
+#### Required Consumer Actions
+
+| Consumer | Action Required | Breaking if Skipped? |
+| --- | --- | --- |
+| Backend services (`stellarService.js`) | Deploy N / N-1 `contractVersionAdapter.js` with `buildersV2` **before** contract cutover and supply `schoolId` in deposit params. | **Yes** — `assertVersionSupported('2.0.0')` throws `UnsupportedContractVersionError` and returns HTTP `503` |
+| Direct Soroban SDK integrators | Update `deposit()` call sites to pass `schoolId` as parameter 4 and validate `IFACE_DEPOSIT_V2` via `discoverInterfaces()`. | **Yes** — on-chain XDR argument count/type mismatch rejects transactions |
+| Webhook consumers | Subscribe to `contract.version_changed`, verify integration metadata against `2.0.0`, and check deprecation warning fields in API responses. | No immediate failure for webhooks, but downstream API calls to deprecated endpoints fail after Day 90 |
+| Operators / Monitoring | Alert on `contract_version_checks_total{supported="false"} > 0` during cutover and retain rollback WASM hash (`1.1.0`) per [`docs/runbooks/contract-upgrade-failure.md`](runbooks/contract-upgrade-failure.md). | Risks undetected version mismatch |
+
+---
+
+### Example 3: Event Field Addition (Compatible vs Breaking Event Evolution)
+
+Contract events are governed jointly by this policy, [`docs/contract-events.md`](contract-events.md), [`docs/contract-event-schema.md`](contract-event-schema.md), and [`docs/event-schema-changelog.md`](event-schema-changelog.md).
+
+#### Case 3A — Backward-Compatible Event Field Addition (MINOR: `1.1.0 -> 1.2.0`, `schemaVersion: 1`)
+
+**Scenario:** Add an optional `resolutionCategory` (`Symbol`, optional) field to the `DisputeResolved` event payload so off-chain analytics can group dispute outcomes without parsing free-text `resolutionNote`. All existing required fields and topic positions (`topics[0..3]`) remain unchanged.
+
+**Event payload before (`eventVersion: "1.0.0"`, `schemaVersion: 1`):**
+
+```json
+{
+  "topics": ["escrow", "DisputeResolved", "TXabc123", "DISPxyz789"],
+  "data": {
+    "schemaVersion": 1,
+    "paymentId": "TXabc123",
+    "disputeId": "DISPxyz789",
+    "outcome": "refunded_to_depositor",
+    "schoolAmount": 0,
+    "depositorAmount": 2500000000,
+    "asset": "XLM",
+    "resolutionNote": "Duplicate payment confirmed"
+  }
+}
+```
+
+**Event payload after (`eventVersion: "1.1.0"`, `schemaVersion: 1`):**
+
+```json
+{
+  "topics": ["escrow", "DisputeResolved", "TXabc123", "DISPxyz789"],
+  "data": {
+    "schemaVersion": 1,
+    "paymentId": "TXabc123",
+    "disputeId": "DISPxyz789",
+    "outcome": "refunded_to_depositor",
+    "schoolAmount": 0,
+    "depositorAmount": 2500000000,
+    "asset": "XLM",
+    "resolutionNote": "Duplicate payment confirmed",
+    "resolutionCategory": "duplicate_payment"
+  }
+}
+```
+
+| Artifact | Version Bump | Notes |
+| --- | --- | --- |
+| `contracts/registry.json` (`abiVersion`) | `1.1.0` -> `1.2.0` (`active: true` on new WASM entry) | MINOR bump because new WASM emits an additive optional field |
+| `contractInterfaceRegistry.js` (`CONTRACT_VERSION`) | `'1.1.0'` -> `'1.2.0'` | `isCompatibleUpgrade('1.1.0', '1.2.0')` -> `{ compatible: true, policy: 'additive' }` |
+| Event `schemaVersion` (data map) | Stays `1` | Integer `schemaVersion` only increments on breaking event changes |
+| Event envelope `eventVersion` | `'1.0.0'` -> `'1.1.0'` | Minor increment documented in `docs/contract-events.md` |
+
+**Required Consumer Actions (Case 3A):**
+- **Off-chain indexers (`contractEventParser.js` / `eventParser.js`):** No breaking change — parsers MUST ignore unknown keys in `data` and treat `resolutionCategory` as optional (`event.resolutionCategory ?? null`) so historical `1.0.0` events replay cleanly.
+- **Reconciliation & reporting services:** Update `backend/src/types/contractEvents.js`, `backend/src/services/contractEventParser.js`, and `tests/contractEvents.test.js` in the same PR when adopting the new field.
+- **Webhook consumers:** No action required unless consuming the new field; existing schemas continue validating.
+
+#### Case 3B — Breaking Event Schema Evolution (MAJOR: `1.x.x -> 2.0.0`, `schemaVersion: 1 -> 2`)
+
+**Scenario:** A field is renamed, removed, changes type (e.g., `i128` -> `struct`), or topic positions shift — or a new parser envelope version is required (as recorded for Schema Version 2 in [`docs/event-schema-changelog.md`](event-schema-changelog.md)).
+
+| Artifact | Version Bump | Notes |
+| --- | --- | --- |
+| `contracts/registry.json` (`abiVersion`) | `1.x.x` -> `2.0.0` | MAJOR bump; mark previous entry `active: false` |
+| `contractInterfaceRegistry.js` (`CONTRACT_VERSION`) | `'1.x.x'` -> `'2.0.0'` | Requires 30-day advance notice |
+| Event `schemaVersion` (data map) | `1` -> `2` | Documented in `docs/event-schema-changelog.md` |
+| Event envelope `eventVersion` | `'1.x.x'` -> `'2.0.0'` | Indexers reject unsupported major versions |
+
+**Required Consumer Actions (Case 3B):**
+- **Backend event parser (`backend/src/soroban/eventParser.js`):** Ship dual-version support (`parseV1` + `parseV2`) **before** deploying the `2.0.0` contract WASM and maintain v1 support for at least one full release cycle so historical ledger replays succeed.
+- **Monitoring / Ops:** Watch `WARN` logs for `parse_error: true` / unknown `schemaVersion` events immediately after contract cutover.
+- **Downstream projection & webhook consumers:** Handle nullable v2-only fields (`event.txHash ?? null`, `event.ledgerSeq ?? null`) when replaying mixed v1/v2 history.
+
+---
+
 ## Deprecation Timeline
 
 The default deprecation window before an interface is removed is **90 days**.
@@ -360,6 +561,17 @@ const deadline = getDeprecationDeadline('2026-10-20T00:00:00.000Z');
    { "warning": "IFACE_DEPOSIT_V1 is deprecated. Migrate to IFACE_DEPOSIT_V2 by 2027-01-18." }
    ```
 4. After the deadline, the entry point may be removed in the next MAJOR release.
+
+### End-to-End Deprecation Window Walkthrough
+
+This timeline demonstrates a complete 90-day deprecation cycle for retiring `IFACE_DEPOSIT_V1` in favour of `IFACE_DEPOSIT_V2` (`2026-10-20` -> `2027-01-18`):
+
+| Milestone | Date | Platform / Contract Action | Registry & Adapter State | Consumer Experience & Telemetry |
+| --- | --- | --- | --- | --- |
+| **Day 0 — Announce & Dual-Run** | `2026-10-20` | Mark `IFACE_DEPOSIT_V1` with `deprecated: true, deprecatedAt: '2026-10-20T00:00:00.000Z'`. Compute deadline via `getDeprecationDeadline(...)` -> `2027-01-18`. Publish `CHANGELOG.md` entry, OpenAPI notice, and `contract.version_changed` webhook. | `contracts/registry.json` has `2.0.0` `active: true`; `contractVersionAdapter.js` keeps `SUPPORTED_VERSIONS = { '1': buildersV1, '2': buildersV2 }`. | Legacy v1 callers continue succeeding; API responses include `{ "warning": "IFACE_DEPOSIT_V1 is deprecated. Migrate to IFACE_DEPOSIT_V2 by 2027-01-18." }`. |
+| **Day 30 — Adoption Audit** | `2026-11-19` | Query `contract_version_checks_total{version=~"1\\..*"}` and webhook consumer registry to identify integrators still calling v1. Send reminder email to remaining v1 integrators. | Unchanged — both v1 and v2 remain operational. | Warning header/body remains active; no breaking failures. |
+| **Day 60 — Final Warning & Extensions** | `2026-12-19` | Send 30-day final cutoff notice. Any integrator unable to finish migration opens a GitHub issue labelled `deprecation-extension` with a revised plan. If granted, update `deprecatedAt`/deadline in the deprecation issue and `CHANGELOG.md` (`[POLICY EXCEPTION]`). | Unchanged unless an extension shifts the removal date. | `deprecation-extension` requests must be approved by an OWNER before Day 75. |
+| **Day 90 — Removal Cutover** | `2027-01-18` | Confirm zero active v1 production traffic (or signed-off cutoff). Propose & execute `3.0.0` contract upgrade removing `IFACE_DEPOSIT_V1`, remove `'1': buildersV1` from `SUPPORTED_VERSIONS` (now `{ '2': buildersV2, '3': buildersV3 }`), and mark `2.0.0` `active: false` + `3.0.0` `active: true` in `contracts/registry.json`. | `validateInterfaceId('IFACE_DEPOSIT_V1')` throws `UnknownInterfaceError` (`UNKNOWN_INTERFACE`); `assertVersionSupported('1.x.x')` throws `UnsupportedContractVersionError`. | Unmigrated v1 clients receive HTTP `503 Service Unavailable` / `UNKNOWN_INTERFACE` and increment `contract_version_checks_total{supported="false"}`, firing the `contract_version_mismatch` alert. |
 
 ### Extension Requests
 
