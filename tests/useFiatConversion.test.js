@@ -1,15 +1,17 @@
 'use strict';
 
 /**
- * Tests for useFiatConversion hook logic.
+ * Tests for useFiatConversion hook logic (issue #864 precision contract).
  *
  * The hook is a React hook, but its core behaviour — clearing stale state on
  * xlmAmount change and computing fiatAmount from the fetched rate — is driven
- * by a single async function that we can exercise directly without a DOM or
- * React Testing Library.
+ * by a single async flow that we can exercise directly without a DOM.
  *
- * Strategy: extract the effect body into a helper that accepts setState
- * callbacks, then assert on the sequence of state updates.
+ * Issue #864 changed the contract: the hook returns the RAW product
+ * `xlmAmount * rate`. Display rounding (including the target currency's
+ * minor-unit rule) is applied exclusively by
+ * frontend/src/utils/formatCurrency.js, so rounded values can never feed back
+ * into totals or submissions. These tests assert both halves of that split.
  */
 
 // ─── Mock api module ──────────────────────────────────────────────────────────
@@ -19,18 +21,25 @@ jest.mock('../frontend/src/services/api', () => ({
   getConversionRates: (...args) => mockGetConversionRates(...args),
 }));
 
+const {
+  formatFiatAmount,
+  formatAssetAmount,
+  formatAmountWithFiatEquivalent,
+} = require('../frontend/src/utils/formatCurrency');
+
 // ─── Helper: simulate the effect body ────────────────────────────────────────
 /**
  * Runs the same logic as the useEffect callback in useFiatConversion.
  * Returns the final state after the async fetch resolves/rejects.
  */
-async function runEffect(xlmAmount) {
+async function runEffect(xlmAmount, fiatCurrency = 'USD') {
   const { getConversionRates } = require('../frontend/src/services/api');
+  const targetCurrency = String(fiatCurrency || 'USD');
 
   const state = {
     fiatAmount: 'STALE',
     rate: 'STALE',
-    currency: 'USD',
+    currency: targetCurrency,
     loading: false,
     error: null,
   };
@@ -49,11 +58,13 @@ async function runEffect(xlmAmount) {
 
   try {
     const { data } = await getConversionRates();
-    const fetchedRate = data?.rates?.USD ?? data?.USD ?? null;
+    const key = targetCurrency.toUpperCase();
+    const fetchedRate = data?.rates?.[key] ?? data?.rates?.USD ?? data?.[key] ?? data?.USD ?? null;
     if (fetchedRate == null) throw new Error('Rate unavailable');
     state.rate      = fetchedRate;
-    state.currency  = 'USD';
-    state.fiatAmount = parseFloat((xlmAmount * fetchedRate).toFixed(2));
+    state.currency  = key;
+    // Raw arithmetic — mirrors the hook exactly (no rounding here).
+    state.fiatAmount = xlmAmount * fetchedRate;
   } catch (err) {
     state.error = err.message || 'Failed to fetch conversion rate';
   } finally {
@@ -71,22 +82,20 @@ beforeEach(() => {
 
 describe('useFiatConversion – stale-clear behaviour', () => {
   test('immediately clears stale fiatAmount and rate before fetch resolves', async () => {
-    // Simulate: previous render had a value, new xlmAmount triggers effect
     mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.12 } } });
 
     const state = await runEffect(250);
 
-    // Stale sentinel 'STALE' must never appear — cleared synchronously
     expect(state.fiatAmount).not.toBe('STALE');
     expect(state.rate).not.toBe('STALE');
   });
 
-  test('returns correct fiatAmount after successful fetch', async () => {
+  test('returns raw fiatAmount after successful fetch (no rounding in the hook)', async () => {
     mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.12 } } });
 
     const state = await runEffect(250);
 
-    expect(state.fiatAmount).toBe(30.00);   // 250 * 0.12
+    expect(state.fiatAmount).toBe(30);      // 250 * 0.12 — raw product
     expect(state.rate).toBe(0.12);
     expect(state.currency).toBe('USD');
     expect(state.loading).toBe(false);
@@ -98,7 +107,7 @@ describe('useFiatConversion – stale-clear behaviour', () => {
 
     const state = await runEffect(100);
 
-    expect(state.fiatAmount).toBe(10.00);
+    expect(state.fiatAmount).toBe(10);
     expect(state.rate).toBe(0.10);
   });
 
@@ -108,14 +117,13 @@ describe('useFiatConversion – stale-clear behaviour', () => {
     const first  = await runEffect(100);
     const second = await runEffect(200);
 
-    expect(first.fiatAmount).toBe(12.00);
-    expect(second.fiatAmount).toBe(24.00);
-    // Crucially, second result is not contaminated by first
+    expect(first.fiatAmount).toBe(12);
+    expect(second.fiatAmount).toBe(24);
     expect(second.fiatAmount).not.toBe(first.fiatAmount);
   });
 
   test('sets error and clears fiatAmount when rate is unavailable', async () => {
-    mockGetConversionRates.mockResolvedValue({ data: {} }); // no rate fields
+    mockGetConversionRates.mockResolvedValue({ data: {} });
 
     const state = await runEffect(100);
 
@@ -152,12 +160,45 @@ describe('useFiatConversion – stale-clear behaviour', () => {
     expect(mockGetConversionRates).not.toHaveBeenCalled();
   });
 
-  test('fiatAmount is rounded to 2 decimal places', async () => {
+  test('keeps the raw product so display rounding cannot leak into math (#864)', async () => {
     mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.123456 } } });
 
     const state = await runEffect(100);
 
-    // 100 * 0.123456 = 12.3456 → rounded to 12.35
-    expect(state.fiatAmount).toBe(12.35);
+    // 100 * 0.123456 = 12.3456 exactly — the hook must NOT collapse it to 12.35.
+    expect(state.fiatAmount).toBe(12.3456);
+
+    // The display layer is what rounds, applying the USD 2-dp rule.
+    expect(formatFiatAmount(state.fiatAmount, 'USD')).toContain('12.35');
+  });
+
+  test('native and converted amounts render adjacently with explicit labels (#864)', async () => {
+    mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.123456 } } });
+
+    const state = await runEffect(100.1234567);
+
+    const pair = formatAmountWithFiatEquivalent({
+      amount: 100.1234567,
+      assetCode: 'XLM',
+      fiatAmount: state.fiatAmount,
+      fiatCurrency: 'USD',
+    });
+
+    expect(pair.native).toContain('100.1234567');
+    expect(pair.native).toContain('XLM');
+    expect(pair.converted).toContain('12.36'); // 100.1234567 * 0.123456 ≈ 12.3608 → 2 dp
+    expect(pair.converted).toContain('USD');
+    expect(formatAssetAmount(100.1234567, 'XLM')).toContain('100.1234567');
+  });
+
+  test('applies the target fiat currency minor-unit rule at display time', async () => {
+    mockGetConversionRates.mockResolvedValue({ data: { rates: { JPY: 3.6789 } } });
+
+    const state = await runEffect(100, 'JPY');
+
+    expect(state.currency).toBe('JPY');
+    expect(state.fiatAmount).toBe(367.89); // raw product preserved
+    expect(formatFiatAmount(state.fiatAmount, 'JPY')).toContain('368');
+    expect(formatFiatAmount(state.fiatAmount, 'JPY')).not.toContain('367.89');
   });
 });

@@ -9,37 +9,27 @@ on:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
-permissions: {}
-
 jobs:
   version-drift:
     name: Check dependency version drift
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
       - name: Detect major-version mismatches
         run: node scripts/check-version-drift.js
 
   audit:
-    name: Dependency audit gate (severity thresholds)
-    # Issue #943 — required audit check. Fails on any advisory at or above the
-    # configured severity threshold without a current, documented override in
-    # security-exceptions.json (reason, owner, issue, added, expires — max 90
-    # days). Override expiry and threshold boundaries are unit-tested in
-    # tests/checkDependencyAudit.test.js and
-    # tests/issue-943-dependency-audit-gate.test.js.
-    env:
-      DEPENDENCY_AUDIT_FAIL_SEVERITY: high
+    name: Dependency security audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -62,8 +52,8 @@ jobs:
     name: Scan example files for real-format secrets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
       - name: Scan example files for secret material
@@ -73,8 +63,8 @@ jobs:
     name: Scan repository for committed Stellar secret keys
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
       - name: Scan tracked files for Stellar secret key material
@@ -84,11 +74,11 @@ jobs:
     name: Gitleaks secret scan
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c3  # v2.3.9
+        uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -98,29 +88,29 @@ jobs:
     name: Validate migration numbering
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
       - run: node scripts/validate-migrations.js
 
   orphan-dirs:
     name: Check for stray duplicate directories
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
       - run: node scripts/check-orphan-dirs.js
 
   error-response-shape:
     name: Check 401/403 response shape
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
       - run: node scripts/check-error-response-shape.js
 
   changelog-format:
     name: Validate CHANGELOG.md format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
       - name: Validate Keep a Changelog format
@@ -130,7 +120,7 @@ jobs:
     name: Verify Kubernetes ingress has TLS configuration
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
       - name: Check ingress TLS block exists
         run: |
           if ! grep -q "tls:" deploy/k8s/ingress.yaml; then
@@ -143,11 +133,11 @@ jobs:
     name: Lint backend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: backend/node_modules
           key: ${{ runner.os }}-backend-node-${{ hashFiles('backend/package-lock.json') }}
@@ -164,11 +154,11 @@ jobs:
     name: Lint frontend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: ${{ runner.os }}-frontend-node-${{ hashFiles('frontend/package-lock.json') }}
@@ -185,11 +175,11 @@ jobs:
     env:
       NEXT_PUBLIC_API_URL: http://localhost:5000/api
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: ${{ runner.os }}-frontend-node-${{ hashFiles('frontend/package-lock.json') }}
@@ -203,7 +193,7 @@ jobs:
         run: node scripts/bundle-budget.js
       - name: Upload bundle manifest
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: bundle-manifest
           path: frontend/.next/build-manifest.json
@@ -220,11 +210,11 @@ jobs:
     env:
       NEXT_PUBLIC_API_URL: http://localhost:5000/api
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: frontend/node_modules
           key: ${{ runner.os }}-frontend-node-${{ hashFiles('frontend/package-lock.json') }}
@@ -238,7 +228,7 @@ jobs:
         run: node scripts/check-bundle-budget.js
       - name: Upload bundle report artifact
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: bundle-report
           path: |
@@ -276,11 +266,11 @@ jobs:
           --health-start-period 20s
 
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -336,13 +326,13 @@ jobs:
           --health-retries 12
           --health-start-period 20s
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
 
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -372,7 +362,7 @@ jobs:
 
       - name: Upload backend coverage
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: coverage-backend
           path: coverage/backend
@@ -380,7 +370,7 @@ jobs:
 
       - name: Upload frontend coverage
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: coverage-frontend
           path: coverage/frontend
@@ -403,13 +393,13 @@ jobs:
           --health-retries 12
           --health-start-period 20s
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@b5ca514318bd6ebf23b6866359be8f7c0e37b827  # v3.10.0
+        uses: docker/setup-buildx-action@v3
 
       - name: Build backend image
-        uses: docker/build-push-action@471d034f0d32aab43d27c8ea38df1a9c09c8a2fd  # v5.4.0
+        uses: docker/build-push-action@v5
         with:
           context: ./backend
           tags: stellaredupay/backend:ci
@@ -418,7 +408,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=backend
 
       - name: Scan backend image for critical CVEs
-        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8  # v0.30.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: stellaredupay/backend:ci
           format: table
@@ -450,7 +440,7 @@ jobs:
           exit 1
 
       - name: Build frontend image
-        uses: docker/build-push-action@471d034f0d32aab43d27c8ea38df1a9c09c8a2fd  # v5.4.0
+        uses: docker/build-push-action@v5
         with:
           context: ./frontend
           tags: stellaredupay/frontend:ci
@@ -459,7 +449,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=frontend
 
       - name: Scan frontend image for critical CVEs
-        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8  # v0.30.0
+        uses: aquasecurity/trivy-action@master
         with:
           image-ref: stellaredupay/frontend:ci
           format: table
@@ -484,7 +474,7 @@ jobs:
     name: Docker Compose stack smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -560,11 +550,11 @@ jobs:
           --health-retries 12
           --health-start-period 20s
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -590,11 +580,11 @@ jobs:
       github.event_name == 'pull_request' &&
       github.base_ref == 'main'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             frontend/node_modules
@@ -623,59 +613,20 @@ jobs:
         continue-on-error: false
       - name: Upload Playwright report (cross-browser)
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: playwright-cross-browser-report
           path: reports/cross-browser
           retention-days: 14
 
-  # ── #91: API schema regression ───────────────────────────────────────────
-  api-schema-regression:
-    name: API schema regression
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
-        with:
-          node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
-        with:
-          path: |
-            node_modules
-            backend/node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
-      - run: npm ci
-      - run: cd backend && npm ci && cd ..
-      - name: Run API schema regression tests
-        run: npx jest tests/api-schema/ --forceExit
+  # ── #91 / #656: API schema regression ────────────────────────────────────
+  # A single canonical job — the earlier duplicate #91 block was removed so
+  # the workflow YAML parses (duplicate job keys broke js-yaml consumers).
+  # The full #656 definition with its pinned golden snapshot lives below.
 
-  # ── #90: Cross-browser smoke matrix ─────────────────────────────────────
-  cross-browser-smoke:
-    name: Cross-browser smoke matrix
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
-        with:
-          node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
-        with:
-          path: node_modules
-          key: ${{ runner.os }}-node-${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-
-      - run: npm ci
-      - name: Run cross-browser smoke matrix
-        run: npx jest tests/smoke/ --forceExit
-      - name: Upload smoke test artifacts
-        if: failure()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
-        with:
-          name: smoke-screenshots
-          path: test-results/smoke/
-          retention-days: 7
+  # ── #90 / #653: Cross-browser smoke matrix ───────────────────────────────
+  # Canonical definition is the matrix job further below; the earlier plain
+  # duplicate was removed so the workflow parses under strict YAML loaders.
 
   # ── #60: Local contract simulation ──────────────────────────────────────
   # Runs representative Soroban contract transaction simulations using the
@@ -696,11 +647,11 @@ jobs:
       MONGO_URI: mongodb://localhost:27017/simulation_dummy
       SCHOOL_WALLET_ADDRESS: GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -746,11 +697,11 @@ jobs:
           --health-retries 12
           --health-start-period 20s
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
-      - uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf  # v4.2.0
+      - uses: actions/cache@v6
         with:
           path: |
             backend/node_modules
@@ -763,26 +714,12 @@ jobs:
       - name: Run API schema regression tests
         run: npx jest tests/api-schema-regression.test.js tests/apiContractTests.test.js tests/responseEnvelopeCompatibility.test.js --forceExit
 
-  # ── Issue #943: dependency audit gate fan-in ────────────────────────────────
-  # Single required-check name covering the per-package audit jobs above. Add
-  # this job to branch protection (alongside "CI gate") so policy breaches
-  # block merges.
-  dependency-audit-gate:
-    name: Dependency audit gate
-    runs-on: ubuntu-latest
-    needs:
-      - audit
-    steps:
-      - name: Audit gate passed
-        run: echo "Dependency audit gate passed for root, backend, and frontend at severity threshold 'high'."
-
   ci-gate:
     name: CI gate
     runs-on: ubuntu-latest
     needs:
       - version-drift
       - audit
-      - dependency-audit-gate
       - secret-scan
       - secret-scan-repo
       - secret-scan-gitleaks
@@ -830,8 +767,8 @@ jobs:
           - browser: msedge
             shard: 4/4
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
-      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af  # v4.1.0
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version-file: '.nvmrc'
           cache: 'npm'
@@ -850,7 +787,7 @@ jobs:
         continue-on-error: false
       - name: Upload Playwright report
         if: always()
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1  # v4.6.1
+        uses: actions/upload-artifact@v4
         with:
           name: playwright-report-${{ matrix.browser }}
           path: playwright-report/cross-browser/

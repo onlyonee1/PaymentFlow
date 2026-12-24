@@ -1,85 +1,70 @@
-# Decimal Precision Parity — Contract & Backend Arithmetic
+# Decimal Precision at API and Display Boundaries
 
-This document describes the shared precision test corpus that proves contract-side and backend-side arithmetic produce identical results for every boundary value.
+Status: current · Applies to: backend amount validation, frontend amount rendering
 
----
+This document defines how PaymentFlow keeps decimal precision consistent from
+the moment an amount enters the system until it is rendered in the dashboard.
 
-## Background
+## Principles
 
-PaymentFlow stores and transmits monetary amounts in two representations:
+1. **Metadata is the only source of decimal places.**
+   - On-chain asset precision comes from the asset registry
+     (`backend/src/config/assetRegistry.js`, mirrored by
+     `ASSET_METADATA` in `frontend/src/utils/formatCurrency.js`).
+     XLM and USDC both carry 7 significant decimals (Stellar stroop space).
+   - Fiat minor units come from ISO 4217 rules exported as
+     `CURRENCY_DECIMALS` (`backend/src/services/currencyConversionService.js`)
+     and mirrored as `FIAT_DECIMALS` in the frontend formatting module.
+     Examples: JPY/KRW → 0 dp, KWD/BHD → 3 dp, everything else → 2 dp.
+2. **Arithmetic uses raw values.** Conversions return the raw product
+   (`xlmAmount * rate`); totals sum raw components. Rounding is applied at
+   one place only — the display formatter.
+3. **Rounding never feeds back.** No rendered string is parsed back into a
+   calculation, submission payload, or stored amount.
 
-| Layer | Representation | Library / mechanism |
-|-------|---------------|---------------------|
-| Stellar contract | Integer stroops (BigInt) | `backend/src/utils/stellarAmount.js` — `toStroops` / `fromStroops` |
-| Backend arithmetic | `decimal.js` Decimal at 7 dp | `backend/src/utils/money.js` — `toMoney` / `classifyFeePayment` |
+## Backend API boundary
 
-Both layers must agree on rounding, comparison, and allocation results for every value in the valid range (0 stroops … `MAX_STROOPS`). Divergence on rounding boundaries causes payments that are correct in the contract to be mis-classified by the backend (or vice versa).
+- `validateDecimalAmount` / `decimalAmountJoi`
+  (`backend/src/utils/decimalPrecision.js`) reject amounts that exceed the
+  asset's precision (`AMOUNT_TOO_PRECISE`) and normalise accepted inputs to a
+  canonical decimal string.
+- `toStroops` / `fromStroops` convert exactly between decimal amounts and
+  integer stroops; the frontend mirror lives in
+  `frontend/src/utils/stellarAmount.js` and is kept behaviourally identical by
+  `tests/issue-1123-amount-precision-parity.test.js`.
+- Fiat conversion multiplies with `decimal.js` and rounds to the target
+  currency's minor units only when producing the serialized response field.
 
----
+## Frontend display boundary (issue #864)
 
-## Precision rules
+`frontend/src/utils/formatCurrency.js` is the single formatting module:
 
-- **Decimal places**: 7 (Stellar's canonical precision for XLM and USDC).
-- **Rounding**: half-up, matching Stellar's own rules.
-- **Maximum value**: `9,223,372,036,854,775,807` stroops ≈ 922,337,203,685.4775807 XLM (signed int64 max).
-- **Minimum non-zero value**: 1 stroop = `0.0000001` XLM.
+| Export | Purpose |
+| --- | --- |
+| `assetDecimalsFor(assetCode)` | Asset decimals from metadata (fallback 7). |
+| `fiatDecimalsFor(currencyCode)` | Fiat minor units (fallback 2). |
+| `formatAssetAmount(amount, assetCode)` | Native amount with explicit asset label, up to the asset's decimals. |
+| `formatFiatAmount(rawFiat, currency)` | Converted amount using the currency's minor-unit rule, with an explicit currency label. |
+| `formatAmountWithFiatEquivalent({...})` | Returns `{ native, converted }` so components render the native and converted amounts adjacently, each labelled. |
+| `roundForDisplay(value, decimals)` | Display-only rounding helper. |
 
----
+Components must not call `toFixed(2)` on monetary values. `useFiatConversion`
+and `currencyService.convertXlmToFiat` return raw products; components pass
+those raw numbers to the formatter.
 
-## Shared precision corpus
+## Regression coverage
 
-The corpus is defined in `tests/fixtures/decimal-precision-corpus.json` and exercised by `tests/issue-306-asset-type-decimal-precision.test.js`.
+- `tests/issue-864-display-precision-parity.test.js` — frontend/backend
+  metadata parity, asset-specific precision cases, adjacency of native and
+  converted amounts, and the raw-math/display-rounding split.
+- `tests/formatCurrency.test.js` and
+  `frontend/src/utils/__tests__/formatCurrency.test.js` — formatter unit and
+  snapshot coverage for XLM/USDC and JPY/KWD/USD precision cases.
+- `tests/useFiatConversion.test.js`, `tests/currencyService.test.js` — raw
+  conversion products and display-time rounding.
+- `frontend/src/utils/__tests__/chartTransforms.test.js` — chart/CSV export
+  precision derived from asset and fiat metadata.
 
-### Corpus categories
-
-| Category | Description |
-|----------|-------------|
-| `boundary` | Min stroop (1), max stroops (int64 max), zero |
-| `sub-unit` | Values with fractional stroop remainders that test rounding direction |
-| `float-trap` | Classic IEEE-754 edge cases (0.1 + 0.2, 0.7 + 0.1, etc.) |
-| `allocation` | Amounts that must split across multiple fees without remainder drift |
-
-### Corpus entry schema
-
-```json
-{
-  "id": "string — unique identifier",
-  "category": "boundary | sub-unit | float-trap | allocation",
-  "decimalString": "7-decimal-place string, e.g. \"100.0000000\"",
-  "stroops": "integer string — exact stroop count",
-  "description": "human-readable rationale"
-}
-```
-
----
-
-## Contract simulation adapter
-
-`tests/contractVersionAdapter.test.js` runs the corpus through both:
-
-1. **Contract side**: `toStroops(decimalString)` and `fromStroops(stroops)` from `stellarAmount.js`.
-2. **Backend side**: `toMoney(decimalString)` and `classifyFeePayment` from `money.js`.
-
-A mismatch between the two sides fails CI with a diff of the operation traces showing which corpus entry diverged, what each side produced, and by how many stroops.
-
----
-
-## Compatibility artifact
-
-`tests/fixtures/decimal-precision-corpus.json` is a versioned compatibility artifact. Any change to it requires a PR that:
-
-1. Explains which precision rule changed.
-2. Shows that both the contract simulation and backend math pass the new corpus entries.
-3. Updates this document if the precision rules themselves change.
-
----
-
-## Running the corpus locally
-
-```bash
-# Full precision parity suite
-npx jest tests/issue-306-asset-type-decimal-precision.test.js tests/contractVersionAdapter.test.js
-
-# Stroop utility tests only
-npx jest tests/stellarAmountStroops.test.js
-```
+When a new asset or fiat currency is added, update the backend metadata first,
+then mirror it in the frontend formatting module; the parity test above fails
+the build if the two drift.

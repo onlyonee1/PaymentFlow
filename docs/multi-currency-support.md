@@ -29,6 +29,17 @@ asset-side amounts are handled in stroops with `decimal.js` for fiat
 conversion, and fiat display rounding follows the per-currency decimal rules
 exported in `CURRENCY_DECIMALS`.
 
+### Display Precision Parity (Issue #864)
+Converted amounts are never rounded at the point of conversion. The frontend
+hook `useFiatConversion` and `frontend/src/services/currencyService.js` return
+the raw product `amount * rate`; rounding happens once, in
+`frontend/src/utils/formatCurrency.js`, which derives decimals from asset and
+currency metadata (see `docs/decimalPrecisionAPI.md`). Components render the
+native asset amount and its fiat equivalent adjacently — each with an explicit
+asset/currency label — so a USDC fee of `12.3456789` displays next to
+`≈ $12.35 USD` without the rounded figure ever re-entering a calculation.
+
+
 ### Payment Intent Rate Lock
 - On payment intent creation the current rate is captured via `captureFiatSnapshot`.
 - The locked rate and its expiry (15 minutes, matching the intent TTL) are stored

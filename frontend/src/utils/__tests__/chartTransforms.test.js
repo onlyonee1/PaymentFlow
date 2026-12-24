@@ -151,4 +151,52 @@ describe("chartTransforms utilities", () => {
       expect(csv).toContain("Grade 1");
     });
   });
+
+  // ── Issue #864: precision derives from asset/currency metadata ────────────
+  describe("display precision derives from asset and fiat metadata (#864)", () => {
+    it("keeps converted fiat values raw so totals still sum exactly", () => {
+      const result = transformVolumeTrend(
+        [{ date: "2026-02-01", totalAmount: 100, paymentCount: 1 }],
+        0.123456
+      );
+
+      // 100 * 0.123456 = 12.3456 — raw, not pre-rounded to 12.35.
+      expect(result.items[0].fiat).toBeCloseTo(12.3456, 10);
+      expect(result.maxFiat).toBeCloseTo(12.3456, 10);
+    });
+
+    it("keeps category totals raw instead of rounding to 2 dp", () => {
+      const result = transformCategorySplit([
+        { category: "Tuition", totalAmount: 100.1234567 },
+      ]);
+
+      expect(result.totalAmount).toBeCloseTo(100.1234567, 10);
+    });
+
+    it("exports XLM columns with asset precision and fiat columns with fiat precision", () => {
+      const csv = formatChartCsv({
+        volumeData: [{ date: "2026-02-01", count: 1, xlm: 100.1234567, fiat: 12.3456 }],
+        categoryData: [],
+        classData: [],
+        fiatCurrency: "USD",
+        assetCode: "XLM",
+      });
+
+      expect(csv).toContain("100.1234567"); // XLM column keeps 7 dp
+      expect(csv).toContain("12.35"); // USD column uses its 2-dp rule
+    });
+
+    it("applies the target fiat currency minor-unit rule in exports", () => {
+      const csv = formatChartCsv({
+        volumeData: [{ date: "2026-02-01", count: 1, xlm: 1, fiat: 0.073456 }],
+        categoryData: [],
+        classData: [],
+        fiatCurrency: "KWD",
+        assetCode: "XLM",
+      });
+
+      expect(csv).toContain("0.073"); // KWD → 3 dp
+      expect(csv).not.toContain("0.0734");
+    });
+  });
 });

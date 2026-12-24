@@ -9,6 +9,7 @@ import ConfirmDialog, { CONFIRM_TIER } from "../components/ConfirmDialog";
 import { useTranslation } from "react-i18next";
 import { SkeletonDetailCard } from "../components/Skeleton";
 import { useAbortController } from "../hooks/useAbortController";
+import { formatAssetAmount } from "../utils/formatCurrency";
 
 const STATUS_META = {
   approval_pending: { cls: "badge-warning",  labelKey: "status.refund.approval_pending", color: "var(--warning)" },
@@ -228,7 +229,9 @@ function RefundCard({ refund, user, onApproved }) {
             <div>
               <div style={{ color: "var(--text-muted)", marginBottom: "0.25rem" }}>{t("refunds.amount")}</div>
               <div style={{ fontWeight: 600 }}>
-                {typeof refund.amount === "number" ? `$${refund.amount.toFixed(2)}` : refund.amount}
+                {/* Refund amounts are recorded in the native asset (issue #864):
+                    precision derives from asset metadata, not a hard-coded 2 dp. */}
+                {typeof refund.amount === "number" ? formatAssetAmount(refund.amount, refund.assetCode || "XLM") : refund.amount}
               </div>
             </div>
             <div>

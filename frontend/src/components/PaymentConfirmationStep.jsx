@@ -2,6 +2,10 @@ import { useState, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { IconAlertTriangle, IconCheck, IconCopy } from "./Icons";
 import { useFiatConversion } from "../hooks/useFiatConversion";
+import {
+  formatAssetAmount,
+  formatAmountWithFiatEquivalent,
+} from "../utils/formatCurrency";
 import { submitPayment } from "../services/api";
 import { getErrorMessage, getPaymentErrorField } from "../utils/errorMessages";
 
@@ -53,11 +57,13 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
         selected: true,
       }));
     }
-    // Standard modular breakdown
-    const tAmt = parseFloat((baseAmount * 0.6).toFixed(2));
-    const dAmt = parseFloat((baseAmount * 0.2).toFixed(2));
-    const lAmt = parseFloat((baseAmount * 0.1).toFixed(2));
-    const sAmt = parseFloat((baseAmount - tAmt - dAmt - lAmt).toFixed(2));
+    // Standard modular breakdown — raw allocations (issue #864): the split is
+    // computed with unrounded arithmetic so the displayed items always sum to
+    // the base amount exactly; precision is applied only at render time.
+    const tAmt = baseAmount * 0.6;
+    const dAmt = baseAmount * 0.2;
+    const lAmt = baseAmount * 0.1;
+    const sAmt = baseAmount - tAmt - dAmt - lAmt;
 
     return [
       { id: "fee-tuition", name: t("fees.tuition", "Tuition Fee"), amount: tAmt, selected: true },
@@ -77,12 +83,18 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
   };
 
   const selectedItems = feeItems.filter((i) => i.selected);
-  const totalSelectedXlm = parseFloat(
-    selectedItems.reduce((acc, curr) => acc + curr.amount, 0).toFixed(2)
-  );
+  // Raw total (issue #864): sums the raw item amounts; rendering rounds via
+  // the shared formatter so display precision can never leak into submission.
+  const totalSelectedXlm = selectedItems.reduce((acc, curr) => acc + curr.amount, 0);
 
   // Live real-time price conversion hook on Step 2
   const { fiatAmount, rate } = useFiatConversion(totalSelectedXlm, "USD");
+  const amountDisplay = formatAmountWithFiatEquivalent({
+    amount: totalSelectedXlm,
+    assetCode: currency,
+    fiatAmount,
+    fiatCurrency: "USD",
+  });
 
   if (!student || !instructions) return null;
 
@@ -315,7 +327,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
                   <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>{item.name}</span>
                 </div>
                 <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>
-                  {item.amount.toFixed(2)} {currency}
+                  {formatAssetAmount(item.amount, currency)}
                 </span>
               </label>
             ))}
@@ -334,7 +346,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
           >
             <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>Selected Total:</span>
             <span style={{ fontWeight: 700, fontSize: "1.125rem", color: "var(--color-primary, #4f46e5)" }}>
-              {totalSelectedXlm.toFixed(2)} {currency}
+              {amountDisplay.native}
             </span>
           </div>
 
@@ -437,7 +449,7 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
                 }}
               >
                 <span>{item.name}</span>
-                <span>{item.amount.toFixed(2)} {currency}</span>
+                <span>{formatAssetAmount(item.amount, currency)}</span>
               </div>
             ))}
             <div
@@ -453,11 +465,11 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
               <span style={{ fontWeight: 700, fontSize: "0.95rem" }}>Total Amount:</span>
               <div style={{ textAlign: "right" }}>
                 <div style={{ fontWeight: 800, fontSize: "1.15rem", color: "var(--color-primary, #4f46e5)" }}>
-                  {totalSelectedXlm.toFixed(2)} {currency}
+                  {amountDisplay.native}
                 </div>
                 {fiatAmount != null && (
                   <div style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-                    ≈ ${fiatAmount.toFixed(2)} USD (rate: ${rate}/XLM)
+                    {amountDisplay.converted} (rate: {rate}/{currency})
                   </div>
                 )}
               </div>
@@ -540,8 +552,8 @@ export default function PaymentConfirmationStep({ student, instructions, onConfi
           >
             <ConfirmRow label="Student">{student.name}</ConfirmRow>
             <ConfirmRow label="Amount Paid">
-              <strong>{totalSelectedXlm.toFixed(2)} {currency}</strong>
-              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>(≈ ${fiatAmount} USD)</span>}
+              <strong>{amountDisplay.native}</strong>
+              {fiatAmount != null && <span style={{ color: "var(--text-muted)", fontSize: "0.8rem", marginLeft: "6px" }}>({amountDisplay.converted})</span>}
             </ConfirmRow>
             <ConfirmRow label="Transaction Hash">
               <span style={{ fontFamily: "monospace", fontSize: "0.75rem", wordBreak: "break-all" }}>

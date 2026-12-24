@@ -1,27 +1,32 @@
 import { useState, useEffect, useCallback, useId } from "react";
 import { useTranslation } from "react-i18next";
 import PageHero from "../components/PageHero";
-import EmptyState from "../components/EmptyState";
 import RequireAdmin from "../components/RequireAdmin";
 import {
   IconAlertTriangle,
+  IconTrendingUp,
   IconDownload,
   IconPrinter,
   IconCalendar,
+  IconPieChart,
+  IconBarChart2,
 } from "../components/Icons";
-import { LineChart } from "../components/LineChart";
-import { DonutChart } from "../components/DonutChart";
-import { BarChart } from "../components/BarChart";
 import {
   transformVolumeTrend,
   transformCategorySplit,
   transformClassComparison,
   formatChartCsv,
 } from "../utils/chartTransforms";
+import {
+  formatAssetAmount,
+  formatAmountWithFiatEquivalent,
+  formatFiatAmount,
+} from "../utils/formatCurrency";
+
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
-export default function AnalyticsPage() {
+function AnalyticsPage() {
   const { t } = useTranslation();
   const [summary, setSummary] = useState(null);
   const [volumeTrendRaw, setVolumeTrendRaw] = useState([]);
@@ -379,16 +384,26 @@ export default function AnalyticsPage() {
           <div className="kpi-card">
             <div className="kpi-label">{t("analytics.totalProcessed", "Total Revenue Collected")}</div>
             <div className="kpi-value" style={{ color: "var(--color-primary, #4f46e5)" }}>
-              {(summary?.totalProcessed || 0).toLocaleString()} <span style={{ fontSize: "1rem" }}>XLM</span>
+              {formatAmountWithFiatEquivalent({
+                amount: summary?.totalProcessed || 0,
+                assetCode: "XLM",
+                fiatAmount: (summary?.totalProcessed || 0) * fiatRate,
+                fiatCurrency,
+              }).native}
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
-              ≈ ${((summary?.totalProcessed || 0) * fiatRate).toFixed(2)} USD
+              {formatAmountWithFiatEquivalent({
+                amount: summary?.totalProcessed || 0,
+                assetCode: "XLM",
+                fiatAmount: (summary?.totalProcessed || 0) * fiatRate,
+                fiatCurrency,
+              }).converted}
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">{t("analytics.totalOutstanding", "Total Outstanding Balance")}</div>
             <div className="kpi-value" style={{ color: "var(--danger, #ef4444)" }}>
-              {(summary?.totalOutstanding || 0).toLocaleString()} <span style={{ fontSize: "1rem" }}>XLM</span>
+              {formatAssetAmount(summary?.totalOutstanding || 0, "XLM")}
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
               Uncollected across all grades
@@ -409,7 +424,7 @@ export default function AnalyticsPage() {
               {summary?.transactionCount || 0}
             </div>
             <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px" }}>
-              Avg: {(summary?.averagePayment || 0).toFixed(1)} XLM / payment
+              Avg: {formatAssetAmount(summary?.averagePayment || 0, "XLM")} / payment
             </div>
           </div>
         </div>
@@ -420,28 +435,208 @@ export default function AnalyticsPage() {
           <div className="chart-panel" role="region" aria-labelledby={lineChartId}>
             <div className="chart-header">
               <h2 id={lineChartId} className="chart-title">
+                <IconTrendingUp size={18} />
                 Payment Volume Over Time
               </h2>
+              <div style={{ display: "flex", gap: "0.35rem" }}>
+                {["daily", "weekly", "monthly"].map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setPeriod(p)}
+                    className={`btn btn-sm ${period === p ? "btn-primary" : "btn-ghost"}`}
+                    style={{ fontSize: "0.75rem", padding: "0.2rem 0.5rem" }}
+                  >
+                    {p.charAt(0).toUpperCase() + p.slice(1)}
+                  </button>
+                ))}
+              </div>
             </div>
-            <LineChart
-              volumeData={volumeData}
-              fiatCurrency={fiatCurrency}
-              period={period}
-              onSetPeriod={setPeriod}
-              activePoint={activePoint}
-              onSetActivePoint={setActivePoint}
-              titleId={lineChartId}
-            />
+
+            <div className="legend" style={{ marginBottom: "0.5rem" }}>
+              <div className="legend-item">
+                <span className="legend-dot" style={{ background: "#4f46e5" }} />
+                <span>Volume (XLM)</span>
+              </div>
+              <div className="legend-item">
+                <span className="legend-dot" style={{ background: "#06b6d4" }} />
+                <span>Fiat Eqv ({fiatCurrency})</span>
+              </div>
+            </div>
+
+            {volumeData.isEmpty ? (
+              <div className="empty-chart-state">
+                <IconTrendingUp size={28} />
+                <span>No payment volume data in selected range</span>
+              </div>
+            ) : (
+              <div style={{ position: "relative", width: "100%", overflowX: "auto" }}>
+                <svg
+                  viewBox="0 0 640 260"
+                  width="100%"
+                  height="260"
+                  style={{ display: "block" }}
+                  aria-label="Line chart of daily/weekly payment volume in XLM and USD equivalent"
+                  role="img"
+                >
+                  <title>Payment Volume Trend</title>
+                  <desc>Shows volume trend over time in XLM and fiat currency</desc>
+
+                  {/* Horizontal grid lines */}
+                  {[0.25, 0.5, 0.75, 1].map((ratio) => {
+                    const y = 260 - 45 - ratio * (260 - 90);
+                    return (
+                      <g key={ratio}>
+                        <line x1="45" y1={y} x2="595" y2={y} stroke="var(--border, #e5e7eb)" strokeDasharray="3 3" />
+                        <text x="40" y={y + 4} textAnchor="end" fontSize="10" fill="var(--text-muted, #6b7280)">
+                          {(volumeData.maxAmount * ratio).toFixed(0)}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Area fill for XLM */}
+                  <path d={volumeData.areaXlm} fill="rgba(79, 70, 229, 0.12)" />
+
+                  {/* XLM Polyline */}
+                  <polyline
+                    fill="none"
+                    stroke="#4f46e5"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={volumeData.pointsXlm}
+                  />
+
+                  {/* Fiat Polyline */}
+                  <polyline
+                    fill="none"
+                    stroke="#06b6d4"
+                    strokeWidth="2"
+                    strokeDasharray="4 4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    points={volumeData.pointsFiat}
+                  />
+
+                  {/* Interactive Points */}
+                  {volumeData.items.map((pt, idx) => (
+                    <g key={idx}>
+                      <circle
+                        cx={pt.x}
+                        cy={pt.yXlm}
+                        r="4.5"
+                        fill="#4f46e5"
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Date: ${pt.date}, ${formatAssetAmount(pt.xlm, "XLM")}, ${formatFiatAmount(pt.fiat, fiatCurrency)}`}
+                        onMouseEnter={() => setActivePoint(pt)}
+                        onFocus={() => setActivePoint(pt)}
+                        style={{ cursor: "pointer", outline: "none" }}
+                      />
+                      {/* X axis labels (sparse) */}
+                      {idx % Math.ceil(volumeData.items.length / 6) === 0 && (
+                        <text
+                          x={pt.x}
+                          y="245"
+                          textAnchor="middle"
+                          fontSize="10"
+                          fill="var(--text-muted, #6b7280)"
+                        >
+                          {pt.date.slice(5)}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+                </svg>
+
+                {activePoint && (
+                  <div
+                    style={{
+                      position: "absolute",
+                      left: Math.min(activePoint.x, 500),
+                      top: 10,
+                      background: "rgba(17, 24, 39, 0.9)",
+                      color: "#fff",
+                      padding: "0.4rem 0.6rem",
+                      borderRadius: "6px",
+                      fontSize: "0.75rem",
+                      pointerEvents: "none",
+                      zIndex: 10,
+                    }}
+                  >
+                    <div><strong>{activePoint.date}</strong></div>
+                    <div>{formatAssetAmount(activePoint.xlm, "XLM")} ({activePoint.count} txs)</div>
+                    <div>USD Eqv: {formatFiatAmount(activePoint.fiat, fiatCurrency)}</div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 2. Donut/Pie Chart: Revenue Split by Fee Category */}
           <div className="chart-panel" role="region" aria-labelledby={pieChartId}>
             <div className="chart-header">
               <h2 id={pieChartId} className="chart-title">
+                <IconPieChart size={18} />
                 Revenue by Fee Category
               </h2>
             </div>
-            <DonutChart categoryData={categoryData} titleId={pieChartId} />
+
+            {categoryData.isEmpty ? (
+              <div className="empty-chart-state">
+                <IconPieChart size={28} />
+                <span>No fee category payments recorded</span>
+              </div>
+            ) : (
+              <div>
+                <svg
+                  viewBox="0 0 260 260"
+                  width="100%"
+                  height="210"
+                  aria-label="Donut chart showing revenue breakdown across fee categories"
+                  role="img"
+                >
+                  <title>Revenue by Category</title>
+                  {categoryData.items.map((slice, idx) => (
+                    <path
+                      key={idx}
+                      d={slice.path}
+                      fill={slice.color}
+                      stroke="var(--bg-surface, #ffffff)"
+                      strokeWidth="2"
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${slice.category}: ${formatAssetAmount(slice.amount, "XLM")} (${slice.percent}%)`}
+                      style={{ cursor: "pointer", transition: "opacity 0.15s ease" }}
+                    >
+                      <title>{`${slice.category}: ${formatAssetAmount(slice.amount, "XLM")} (${slice.percent}%)`}</title>
+                    </path>
+                  ))}
+                  <text x="130" y="125" textAnchor="middle" fontSize="11" fill="var(--text-muted, #6b7280)">
+                    Total
+                  </text>
+                  <text x="130" y="145" textAnchor="middle" fontSize="15" fontWeight="bold" fill="var(--text, #111827)">
+                    {formatAssetAmount(categoryData.totalAmount, "XLM")}
+                  </text>
+                </svg>
+
+                <div className="legend" style={{ marginTop: "0.75rem", flexDirection: "column", gap: "0.4rem" }}>
+                  {categoryData.items.map((cat, idx) => (
+                    <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8125rem" }}>
+                      <div className="legend-item">
+                        <span className="legend-dot" style={{ background: cat.color }} />
+                        <span>{cat.category}</span>
+                      </div>
+                      <span style={{ fontWeight: 600 }}>
+                        {formatAssetAmount(cat.amount, "XLM")} ({cat.percent}%)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -449,12 +644,98 @@ export default function AnalyticsPage() {
         <div className="chart-panel" role="region" aria-labelledby={barChartId}>
           <div className="chart-header">
             <h2 id={barChartId} className="chart-title">
+              <IconBarChart2 size={18} />
               Collected vs Outstanding by Grade / Class
             </h2>
+            <div className="legend">
+              <div className="legend-item">
+                <span className="legend-dot" style={{ background: "#10b981" }} />
+                <span>Collected (Paid)</span>
+              </div>
+              <div className="legend-item">
+                <span className="legend-dot" style={{ background: "#f59e0b" }} />
+                <span>Outstanding (Unpaid)</span>
+              </div>
+            </div>
           </div>
-          <BarChart classData={classData} titleId={barChartId} />
+
+          {classData.isEmpty ? (
+            <div className="empty-chart-state">
+              <IconBarChart2 size={28} />
+              <span>No class breakdown data available</span>
+            </div>
+          ) : (
+            <div style={{ width: "100%", overflowX: "auto" }}>
+              <svg
+                viewBox={`0 0 ${Math.max(classData.items.length * 90, 600)} 240`}
+                width="100%"
+                height="240"
+                role="img"
+                aria-label="Bar chart comparing collected fees vs outstanding balances across school classes"
+              >
+                <title>Collected vs Outstanding per Class</title>
+                {/* Baseline */}
+                <line x1="30" y1="200" x2={Math.max(classData.items.length * 90, 600) - 20} y2="200" stroke="var(--border, #e5e7eb)" />
+
+                {classData.items.map((c, idx) => {
+                  const x = 50 + idx * 85;
+                  const barWidth = 24;
+                  const collectedH = (c.collected / classData.maxVal) * 160;
+                  const outstandingH = (c.outstanding / classData.maxVal) * 160;
+
+                  return (
+                    <g key={idx}>
+                      {/* Collected Bar */}
+                      <rect
+                        x={x}
+                        y={200 - collectedH}
+                        width={barWidth}
+                        height={collectedH}
+                        fill="#10b981"
+                        rx="3"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${c.className} Collected: ${formatAssetAmount(c.collected, "XLM")}`}
+                      >
+                        <title>{`${c.className} Collected: ${formatAssetAmount(c.collected, "XLM")}`}</title>
+                      </rect>
+
+                      {/* Outstanding Bar */}
+                      <rect
+                        x={x + barWidth + 4}
+                        y={200 - outstandingH}
+                        width={barWidth}
+                        height={outstandingH}
+                        fill="#f59e0b"
+                        rx="3"
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${c.className} Outstanding: ${formatAssetAmount(c.outstanding, "XLM")}`}
+                      >
+                        <title>{`${c.className} Outstanding: ${formatAssetAmount(c.outstanding, "XLM")}`}</title>
+                      </rect>
+
+                      {/* Class Label */}
+                      <text
+                        x={x + barWidth}
+                        y="220"
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight="500"
+                        fill="var(--text, #111827)"
+                      >
+                        {c.className}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+            </div>
+          )}
         </div>
       </div>
     </RequireAdmin>
   );
 }
+
+export default RequireAdmin(AnalyticsPage);

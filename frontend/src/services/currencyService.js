@@ -113,7 +113,10 @@ export async function convertXlmToFiat(xlmAmount, currency = 'USD') {
     return { fiatAmount: null, rate: null, currency: key, cached };
   }
 
-  const fiatAmount = parseFloat((xlmAmount * rate).toFixed(2));
+  // Raw arithmetic only (issue #864): the converted amount is returned
+  // unrounded so display formatting can apply the target currency's own
+  // minor-unit rule. Rounded values must never feed back into calculations.
+  const fiatAmount = xlmAmount * rate;
   return { fiatAmount, rate, currency: key, cached };
 }
 

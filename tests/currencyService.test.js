@@ -173,16 +173,28 @@ describe('currencyService – cached flag correctness (#1213)', () => {
 
 describe('currencyService – convertXlmToFiat', () => {
 
-  test('returns correct fiatAmount rounded to 2 dp', async () => {
+  test('returns the raw fiatAmount; display rounding is applied by the formatter (#864)', async () => {
     const svc = loadService();
     mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.12 } } });
 
     const result = await svc.convertXlmToFiat(250, 'USD');
 
-    expect(result.fiatAmount).toBe(30.00);
+    expect(result.fiatAmount).toBe(30); // raw product — never rounded in the service
     expect(result.rate).toBe(0.12);
     expect(result.currency).toBe('USD');
     expect(result.cached).toBe(false);
+  });
+
+  test('preserves sub-cent precision so display rounding cannot feed back (#864)', async () => {
+    const svc = loadService();
+    mockGetConversionRates.mockResolvedValue({ data: { rates: { USD: 0.123456 } } });
+
+    const result = await svc.convertXlmToFiat(100, 'USD');
+
+    // Raw: 100 * 0.123456 = 12.3456 — must survive intact for display formatting.
+    expect(result.fiatAmount).toBe(12.3456);
+    expect(require('../frontend/src/utils/formatCurrency').formatFiatAmount(result.fiatAmount, 'USD'))
+      .toContain('12.35');
   });
 
   test('propagates cached:true when rates come from cache', async () => {
