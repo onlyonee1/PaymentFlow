@@ -79,6 +79,7 @@
   - Transaction Queue (`monitoring/alerts/transaction_queue.yml`)
   - Horizon Poll (`monitoring/alerts/horizon_poll.yml`)
   - Queue Backpressure (`monitoring/alerts/queue_backpressure.yml`)
+- [ ] **Open the on-call triage index** — [`docs/oncall-triage-index.md`](./oncall-triage-index.md) maps the firing alert name to the immediate action, the diagnostic commands, and the owning runbook. Follow the row matching the firing signature before improvising a first action.
 - [ ] **Triage the payment pipeline:** Are payments being accepted? Are they being confirmed on-chain? Is the retry queue growing?
 - [ ] **Record findings** in the incident thread before moving to Phase 2.
 
@@ -202,6 +203,7 @@
   - Action items with owners and due dates
 - [ ] **Share the PIR** in `#incidents` and with affected school administrators if appropriate.
 - [ ] **Update this checklist and relevant runbooks** if any step was unclear or missing.
+- [ ] **Add any newly observed incident signature to the on-call triage index** — [`docs/oncall-triage-index.md`](./oncall-triage-index.md) must gain a signature entry (alert name, immediate action, diagnostics, escalation criteria, owning runbook) for every incident whose first-action selection was slow or improvised. This is a required action item, not a nice-to-have; `tests/issue-962-oncall-triage-doc.test.js` fails CI if an alert rule exists without a triage entry.
 - [ ] **File issues** for all identified action items. Label them `incident-followup` and link to the PIR.
 - [ ] **Conduct a 30-day check-in** to verify that action items are on track.
 - [ ] **Archive the incident record, log bundle, and backup snapshot** in the designated storage for at least 90 days.

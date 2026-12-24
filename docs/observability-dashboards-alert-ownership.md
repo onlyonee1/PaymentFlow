@@ -7,6 +7,12 @@
 >
 > Update this document whenever an alert rule, dashboard, or runbook is added,
 > modified, or retired.
+>
+> For incident response, pair this document with
+> [`oncall-triage-index.md`](./oncall-triage-index.md), which maps each alert
+> name to the immediate action, diagnostics, escalation criteria and owning
+> runbook. `tests/issue-962-oncall-triage-doc.test.js` validates that index
+> against the alert rules below, so the two documents cannot drift apart.
 
 ---
 

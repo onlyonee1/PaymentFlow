@@ -2,6 +2,8 @@
 
 These runbooks cover the main operational failures for the async payment path: Redis or queue outage, Horizon outage, Mongo or database outage, stuck payments, key rotation, and restore.
 
+For your first action, start from the signature you were paged with: [`docs/oncall-triage-index.md`](./oncall-triage-index.md) maps every alert name to an immediate action, diagnostic commands, escalation criteria, and the owning runbook below. The incident checklist (Phase 1) points responders at the same index.
+
 ## Canary Deployment Rollout
 
 A canary deployment routes a small percentage of traffic to a new backend image tag before rolling out to all replicas. This allows validation of database migrations and payment pipeline changes without affecting 100% of production traffic.
