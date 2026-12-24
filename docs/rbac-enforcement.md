@@ -86,3 +86,19 @@ Cross-school role elevation is impossible:
 | `tests/financeRoleEnforcement.test.js` | Finance-gated report and receipt routes |
 | `tests/routeAuthCoverage.test.js` | Structural check: all mutating routes have auth |
 | `tests/tenant-scope-plugin.test.js` | Mongoose tenant-scope plugin |
+
+## Traceability Requirement
+
+**New roles or permissions require a matrix update *and* a test update in the same PR.**
+
+When adding or modifying a role, permission, or protected endpoint:
+
+1. Update `docs/authorization-matrix.md` — add the endpoint row to the correct group table.
+2. Update the `## Test Coverage Map` section of `docs/authorization-matrix.md` — link the new endpoint to its enforcing test file, or add a `⚠ GAP` entry if no test exists yet.
+3. Update `docs/rbac-coverage-report.md` — add or promote the row in the coverage table and remove any resolved gap entries.
+4. Add or extend a test to assert the 401/403 boundary and correct role enforcement for the new endpoint.
+5. Confirm `tests/routeAuthCoverage.test.js` and `tests/issue-35-authorization-matrix.test.js` still pass.
+
+A PR that introduces a new protected endpoint without a corresponding coverage-report entry and test **must not be merged**.
+
+For the current coverage status and prioritised gap list, see [`docs/rbac-coverage-report.md`](./rbac-coverage-report.md).

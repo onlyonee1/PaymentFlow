@@ -89,7 +89,18 @@ Every financial action must leave a verifiable, tamper-evident record.
 
 ---
 
-## 7. Security
+## 7. Empty States
+
+Dashboard and report panels must handle the case where there is nothing to display — whether because no data exists yet or because applied filters returned no results. See [docs/empty-states.md](./empty-states.md) for the full design spec and copy templates.
+
+- [ ] Every panel defines an empty state that covers both cause (why there is no data) and next action (what the user can do about it).
+- [ ] The empty state clearly distinguishes "no data exists" from "no data matches your current filters" — a user who has records but filtered them to zero must not see an "Add record" CTA.
+- [ ] Empty-state copy follows the tone guidance in [docs/error-message-guidelines.md](./error-message-guidelines.md): plain language, no jargon, one specific next step per message.
+- [ ] Component tests assert that each panel renders the correct empty state: once with no data returned from the API, and once with data present but filters applied.
+
+---
+
+## 8. Security
 
 The UI must not expose data beyond what is necessary, and must enforce the correct authentication level.
 

@@ -223,6 +223,142 @@ The `requireSchoolAuth` middleware enforces tenant isolation automatically:
 
 ---
 
+## Test Coverage Map
+
+> This section links every functional group in the matrix to its enforcing test file(s).
+> Rows marked **⚠ GAP** have no dedicated test coverage. Gaps are ordered by exposure risk:
+> `PUBLIC` (highest) → `SCHOOL_ADMIN` → `SUPER_ADMIN` (lowest, internal tooling).
+>
+> See also: [`docs/rbac-coverage-report.md`](./rbac-coverage-report.md)
+
+### Super-Admin: Runtime Administration (`/api/admin/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/admin-authorization.test.js` | 401 on every `/api/admin/*` route when unauthenticated; authenticated admin → non-401; cross-tenant token → 401 or 403; parent role → 401 or 403; response body contract (no stack trace). |
+| `tests/issue-35-authorization-matrix.test.js` | `requireAdminAuth` middleware: missing/expired/invalid tokens → 401, school-scoped token → 403 `INSUFFICIENT_ROLE`, valid super-admin token (both `role:'admin'` and `roles:['super_admin']`) → `next()`. Cookie token source accepted. Admin route structural check: every route in `adminRoutes` has `requireAdminAuth` in its middleware stack. |
+
+**Gaps:** Log-level mutation (`POST /api/admin/log-level`), outbox DLQ replay/delete, and retry-queue job discard are covered for the 401/auth boundary but have no test asserting the *business-logic* side-effects of a successful request (e.g. that the log level actually changes). These are internal SUPER_ADMIN endpoints with no public exposure, so risk is low.
+
+---
+
+### Super-Admin: Audit Logs (`/api/audit/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/issue-35-authorization-matrix.test.js` | `requireAdminAuth` middleware behaviour (token validation, role check). Structural check that all admin routes have auth middleware. |
+| `tests/auditCoverage.test.js` | Audit log field coverage. |
+| `tests/issue-1175-audit-route.test.js` | Audit route integration. |
+
+**Gaps:** `GET /api/audit/verify-chain` and `GET /api/audit/export` have no dedicated per-route 401/403 test equivalent to the runtime-admin matrix. ⚠ GAP (SUPER_ADMIN exposure; low public risk).
+
+---
+
+### Students (`/api/students/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/routeAuthCoverage.test.js` | Structural: all mutating routes (`POST`, `PUT`, `PATCH`, `DELETE`) in `studentRoutes` have `requireAdminAuth` middleware. |
+| `tests/issue-35-authorization-matrix.test.js` | `requireSchoolAuth` tenant isolation: `TENANT_MISMATCH` on cross-school token, `MISSING_TENANT_CLAIM` for school-less token, role check before mutation, super-admin cross-school bypass. |
+| `tests/student.test.js` | Student CRUD happy-path and error cases. |
+
+**Gaps:**
+- `GET /api/students/public/:studentId` (PUBLIC, no auth) has no dedicated test asserting it is *reachable without a token* while all other `/api/students/*` routes reject unauthenticated requests. ⚠ GAP (**PUBLIC** — highest exposure).
+- `POST /api/students/:studentId/restore`, `POST /api/students/:studentId/reset-payment`, `POST /api/students/:studentId/reconcile`, and `POST /api/students/:studentId/credit-adjustments` are covered structurally by `routeAuthCoverage.test.js` but have no per-route 401/403 integration tests.
+
+---
+
+### Fee Structures (`/api/fees/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/routeAuthCoverage.test.js` | Structural: all mutating routes in `feeRoutes` have `requireAdminAuth`. |
+| `tests/feeStructureUpdate.test.js` | `PUT /api/fees/:className` update logic. |
+| `tests/feeStructureSoftDelete.test.js` | `DELETE /api/fees/:className` soft-delete behaviour. |
+| `tests/issue-35-authorization-matrix.test.js` | SCHOOL_ADMIN tenant isolation for read routes. |
+
+**Gaps:** `GET /api/fees` and `GET /api/fees/:className` (SCHOOL_ADMIN, any role) have no test asserting a request with a mismatched `X-School-ID` is rejected. ⚠ GAP (SCHOOL_ADMIN exposure).
+
+---
+
+### Payments (`/api/payments/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/issue-35-authorization-matrix.test.js` | `MATRIX` structure includes `PUBLIC` and `PAYMENT_ADMIN` groups; `flattenMatrix()` completeness; no duplicate endpoints. SCHOOL_ADMIN tenant isolation. |
+| `tests/payment.test.js` | Core payment lifecycle. |
+| `tests/payment-idempotency.test.js` | Idempotency on payment submission. |
+| `tests/payment-limits.test.js` | Limit enforcement. |
+
+**Gaps:**
+- `POST /api/payments/intent`, `POST /api/payments/submit`, `POST /api/payments/verify`, `GET /api/payments/verify/:txHash` are PUBLIC endpoints — they have no test asserting they are reachable *without* a token and no test confirming they reject tokens with forged fields. ⚠ GAP (**PUBLIC** — highest exposure).
+- `GET /api/payments/suspicious`, `PATCH /api/payments/:txHash/suspicion-review`, and `POST /api/payments/:txHash/refund` have no dedicated 401/403 enforcement tests.
+
+---
+
+### Disputes (`/api/disputes/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/dispute.test.js` | Dispute creation and resolution logic. |
+| `tests/disputeHold.test.js` | Dispute hold flow. |
+
+**Gaps:**
+- `POST /api/disputes`, `GET /api/disputes`, `GET /api/disputes/:id` are PUBLIC (school context) with no test asserting the absence of auth requirement or confirming they reject cross-school data leakage. ⚠ GAP (**PUBLIC** — highest exposure).
+- `PATCH /api/disputes/:id/resolve` and `POST /api/disputes/:id/evidence` (SUPER_ADMIN) have no dedicated 401/403 enforcement tests. ⚠ GAP (SUPER_ADMIN exposure).
+
+---
+
+### Reports (`/api/reports/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/financeRoleEnforcement.test.js` | Per-route 401/403/200 assertions for `GET /api/reports`, `GET /api/reports/dashboard`, `GET /api/reports?format=csv`, and `GET /api/receipts/:txHash`. Tests all role combinations: no token, expired, invalid, `staff` (403), `viewer` (403), `finance` (200), `owner` (200), super-admin bypass (200). |
+| `tests/report-async.test.js` | Async report generation. |
+| `tests/reportDownload.test.js` | Report file download. |
+
+**Gaps:** `GET /api/reports/jobs/:jobId` and `GET /api/reports/jobs/:jobId/download` are not tested in `financeRoleEnforcement.test.js`. ⚠ GAP (SCHOOL_ADMIN exposure, `owner`/`finance` role restriction).
+
+---
+
+### Reconciliation Admin (`/api/admin/reconciliation/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/reconciliation-scenarios.test.js` | Reconciliation run scenarios. |
+| `tests/issue-334-reconciliation-scenarios.test.js` | Additional reconciliation cases. |
+| `tests/admin-authorization.test.js` | 401 boundary for all `/api/admin/*` routes (reconciliation routes fall under this prefix). |
+
+**Gaps:** `POST /api/admin/reconciliation/run`, `GET /api/admin/reconciliation`, and `PATCH /api/admin/reconciliation/:id` have no per-route 401/403 test equivalent to the runtime-admin matrix rows. ⚠ GAP (SUPER_ADMIN exposure; low public risk).
+
+---
+
+### Analytics (`/api/analytics/*`)
+
+| Test File | What It Covers |
+|-----------|---------------|
+| `tests/issue-35-authorization-matrix.test.js` | MATRIX includes `REPORT` group covering analytics-equivalent `owner`/`finance` restriction. |
+
+**Gaps:** `GET /api/analytics` and `GET /api/analytics/summary` have no dedicated 401/403 enforcement tests (no test equivalent to `financeRoleEnforcement.test.js` for analytics routes). ⚠ GAP (SCHOOL_ADMIN exposure, `owner`/`finance` role restriction).
+
+---
+
+### Summary of Gaps by Exposure
+
+| Priority | Group | Endpoint(s) | Exposure | Gap |
+|----------|-------|-------------|----------|-----|
+| 1 | Payments (PUBLIC) | `POST /intent`, `POST /submit`, `POST /verify`, `GET /verify/:txHash` | PUBLIC | No auth-boundary test for public payment endpoints |
+| 2 | Disputes (PUBLIC) | `POST /disputes`, `GET /disputes`, `GET /disputes/:id` | PUBLIC | No auth-boundary or data-leakage test |
+| 3 | Students (PUBLIC) | `GET /students/public/:studentId` | PUBLIC | No test asserting reachability without token |
+| 4 | Reports (SCHOOL_ADMIN) | `GET /reports/jobs/:jobId`, `GET /reports/jobs/:jobId/download` | SCHOOL_ADMIN | Missing from `financeRoleEnforcement.test.js` |
+| 5 | Analytics (SCHOOL_ADMIN) | `GET /analytics`, `GET /analytics/summary` | SCHOOL_ADMIN | No dedicated finance-role enforcement test |
+| 6 | Fees (SCHOOL_ADMIN) | `GET /fees`, `GET /fees/:className` | SCHOOL_ADMIN | No cross-school rejection test for reads |
+| 7 | Disputes (SUPER_ADMIN) | `PATCH /disputes/:id/resolve`, `POST /disputes/:id/evidence` | SUPER_ADMIN | No dedicated 401/403 test |
+| 8 | Audit (SUPER_ADMIN) | `GET /audit/export`, `GET /audit/verify-chain` | SUPER_ADMIN | No dedicated per-route 401/403 test |
+| 9 | Reconciliation (SUPER_ADMIN) | All three routes | SUPER_ADMIN | No per-route auth enforcement test |
+
+---
+
 ## Role Enforcement Middleware (Issue #283)
 
 Two new middleware helpers complement the existing auth middleware:

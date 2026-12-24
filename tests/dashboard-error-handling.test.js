@@ -299,3 +299,216 @@ describe('Dashboard Error Handling (#672)', () => {
     });
   });
 });
+
+// ----------------------------------------------------------------------------
+// Empty state rendering (#965)
+// Tests assert the correct empty-state copy is shown for each panel when the
+// API returns empty / zero data rather than rejecting.
+// ----------------------------------------------------------------------------
+
+describe('Empty state rendering (#965)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('Student list — no data (no records exist)', () => {
+    it('should render the no-students empty state when the student list is empty and no filters are active', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        // The panel must show a "no data" empty state rather than an error banner.
+        expect(
+          screen.queryAllByRole('alert').filter((el) =>
+            /Could not load student list/i.test(el.textContent)
+          ).length
+        ).toBe(0);
+      });
+
+      // A "no students" message is rendered.
+      expect(
+        screen.getByText(/No students yet\./i)
+      ).toBeInTheDocument();
+    });
+
+    it('should not render the filtered-no-results copy when no filters are active', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(screen.queryByText(/No students yet\./i)).toBeInTheDocument();
+      });
+
+      // The filtered-no-results heading must not appear when no filter is active.
+      expect(
+        screen.queryByText(/No students match your filters\./i)
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Student list — filtered (data exists but filters match nothing)', () => {
+    it('should render the filtered-no-results empty state when students exist but the filtered query is empty', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 5, paidCount: 2, totalXlmCollected: 250 },
+      });
+      // The API returns zero results for the active filter but totalStudents > 0
+      // in the summary, confirming records exist.
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0, filtered: true },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No students match your filters\./i)
+        ).toBeInTheDocument();
+      });
+    });
+
+    it('should render a Clear Filters action in the filtered-no-results state', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 5, paidCount: 2, totalXlmCollected: 250 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0, filtered: true },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No students match your filters\./i)
+        ).toBeInTheDocument();
+      });
+
+      // A "Clear Filters" affordance must be present so users can recover.
+      expect(
+        screen.getByRole('button', { name: /clear filters/i })
+      ).toBeInTheDocument();
+    });
+
+    it('should not show the Add Student CTA in the filtered-no-results state', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 5, paidCount: 2, totalXlmCollected: 250 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0, filtered: true },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No students match your filters\./i)
+        ).toBeInTheDocument();
+      });
+
+      // The creation CTA must be withheld so it does not mislead the user.
+      expect(
+        screen.queryByRole('button', { name: /add student/i })
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Payment summary — no data', () => {
+    it('should render the no-payment-data empty state when totals are all zero', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No payment data yet\./i)
+        ).toBeInTheDocument();
+      });
+    });
+
+    it('should not render an error alert for the payment summary when the API resolves with empty data', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(screen.queryByText(/No payment data yet\./i)).toBeInTheDocument();
+      });
+
+      expect(
+        screen.queryAllByRole('alert').filter((el) =>
+          /Could not load payment summary/i.test(el.textContent)
+        ).length
+      ).toBe(0);
+    });
+  });
+
+  describe('Reports panel — no data', () => {
+    it('should render the no-reports empty state when the reports list is empty', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/No reports yet\./i)
+        ).toBeInTheDocument();
+      });
+    });
+
+    it('should not show an error banner for the reports panel when the API resolves with no reports', async () => {
+      api.getSyncStatus.mockResolvedValue({ data: { lastSyncAt: null } });
+      api.getPaymentSummary.mockResolvedValue({
+        data: { totalStudents: 0, paidCount: 0, totalXlmCollected: 0 },
+      });
+      api.getStudents.mockResolvedValue({
+        data: { students: [], pages: 1, total: 0 },
+      });
+
+      render(<Dashboard />);
+
+      await waitFor(() => {
+        expect(screen.queryByText(/No reports yet\./i)).toBeInTheDocument();
+      });
+
+      expect(
+        screen.queryAllByRole('alert').filter((el) =>
+          /Could not load reports/i.test(el.textContent)
+        ).length
+      ).toBe(0);
+    });
+  });
+});
