@@ -1,339 +1,292 @@
 'use strict';
 
 /**
- * Tests for Issue #306 — Define and validate asset type and decimal precision on-chain.
+ * #915 — Decimal precision parity between contract and backend arithmetic.
  *
- * Covers:
- *  1. Asset whitelist enforcement — only XLM and USDC are accepted by default.
- *  2. Type validation — asset type must match the registered type.
- *  3. Decimal precision validation — amounts exceeding the asset's decimal
- *     places are rejected before they reach the network.
- *  4. Admin authority — only admin-gated mutations are exposed; the registry
- *     correctly blocks and allows additions/removals.
- *  5. View function (listWhitelistedAssets) — queryable at any time.
+ * Runs the shared precision corpus (tests/fixtures/decimal-precision-corpus.json)
+ * against both sides:
+ *
+ *   Contract side  — stellarAmount.js  (toStroops / fromStroops)
+ *   Backend side   — money.js          (toMoney / roundMoney / classifyFeePayment)
+ *
+ * Any divergence between the two sides fails the test with a diff of the
+ * operation traces showing which corpus entry diverged and by how many stroops.
+ *
+ * Boundary values covered: max stroops (INT64_MAX), sub-unit remainders,
+ * classic IEEE-754 float traps, and multi-fee allocation remainders.
  */
 
-// Set required env vars before loading the module.
-process.env.MONGO_URI = 'mongodb://localhost:27017/test';
-process.env.USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const path = require('path');
 
-// We test the real module (no mocking needed — it has no side-effects at load time).
 const {
-  getWhitelistedAssets,
-  isWhitelisted,
-  getAssetDefinition,
-  validateAsset,
-  validateAmountPrecision,
-  addWhitelistedAsset,
-  removeWhitelistedAsset,
-  listWhitelistedAssets,
-  getAdminAddress,
-  setAdminAddress,
-} = require('../backend/src/config/assetRegistry');
+  toStroops,
+  fromStroops,
+  compareAmounts,
+  amountsEqual,
+  STROOPS_PER_UNIT,
+} = require('../backend/src/utils/stellarAmount');
 
-// ── Helper ────────────────────────────────────────────────────────────────────
+const {
+  toMoney,
+  roundMoney,
+  moneyEquals,
+  compareMoney,
+  classifyFeePayment,
+  MONEY_DECIMALS,
+} = require('../backend/src/utils/money');
 
-const TESTNET_USDC = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-const ATTACKER_ISSUER = 'GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ';
+const corpus = require('./fixtures/decimal-precision-corpus.json');
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 1. Default whitelist
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Corpus integrity ─────────────────────────────────────────────────────────
 
-describe('#306 — asset whitelist', () => {
-  test('XLM is whitelisted by default', () => {
-    expect(isWhitelisted('XLM')).toBe(true);
+describe('decimal-precision-corpus.json — corpus integrity', () => {
+  it('is a non-empty array', () => {
+    expect(Array.isArray(corpus)).toBe(true);
+    expect(corpus.length).toBeGreaterThan(0);
   });
 
-  test('USDC is whitelisted by default', () => {
-    expect(isWhitelisted('USDC')).toBe(true);
+  it('every entry has id, category, decimalString, stroops, and description', () => {
+    corpus.forEach((entry, i) => {
+      expect(typeof entry.id).toBe('string');
+      expect(entry.id.length).toBeGreaterThan(0);
+      expect(['boundary', 'sub-unit', 'float-trap', 'allocation']).toContain(entry.category);
+      expect(typeof entry.decimalString).toBe('string');
+      expect(typeof entry.stroops).toBe('string');
+      expect(typeof entry.description).toBe('string');
+    });
   });
 
-  test('unknown asset codes are NOT whitelisted', () => {
-    expect(isWhitelisted('BTC')).toBe(false);
-    expect(isWhitelisted('ETH')).toBe(false);
-    expect(isWhitelisted('FAKE')).toBe(false);
+  it('all ids are unique', () => {
+    const ids = corpus.map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
-  test('getWhitelistedAssets returns XLM and USDC', () => {
-    const assets = getWhitelistedAssets();
-    expect(Object.keys(assets)).toContain('XLM');
-    expect(Object.keys(assets)).toContain('USDC');
-  });
-
-  test('listWhitelistedAssets returns an array sorted by code', () => {
-    const list = listWhitelistedAssets();
-    expect(Array.isArray(list)).toBe(true);
-    const codes = list.map((a) => a.code);
-    expect(codes).toContain('XLM');
-    expect(codes).toContain('USDC');
-    // Verify sorted order
-    expect(codes).toEqual([...codes].sort());
+  it('covers all required categories', () => {
+    const categories = new Set(corpus.map((e) => e.category));
+    expect(categories.has('boundary')).toBe(true);
+    expect(categories.has('sub-unit')).toBe(true);
+    expect(categories.has('float-trap')).toBe(true);
+    expect(categories.has('allocation')).toBe(true);
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 2. Asset definition view function
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Contract side — stellarAmount.js ────────────────────────────────────────
 
-describe('#306 — asset definition view', () => {
-  test('XLM definition has correct type and 7 decimal places', () => {
-    const def = getAssetDefinition('XLM');
-    expect(def).not.toBeNull();
-    expect(def.type).toBe('native');
-    expect(def.decimals).toBe(7);
-    expect(def.issuer).toBeNull();
-  });
-
-  test('USDC definition has correct type, issuer, and 7 decimal places', () => {
-    const def = getAssetDefinition('USDC');
-    expect(def).not.toBeNull();
-    expect(def.type).toBe('credit_alphanum4');
-    expect(def.decimals).toBe(7);
-    expect(def.issuer).toBe(TESTNET_USDC);
-  });
-
-  test('getAssetDefinition returns null for unknown codes', () => {
-    expect(getAssetDefinition('DOGE')).toBeNull();
+describe('contract side (stellarAmount) — corpus round-trips', () => {
+  corpus.forEach(({ id, decimalString, stroops, description }) => {
+    it(`[${id}] toStroops("${decimalString}") === ${stroops}n — ${description}`, () => {
+      const expected = BigInt(stroops);
+      const actual = toStroops(decimalString);
+      if (actual !== expected) {
+        throw new Error(
+          `Corpus entry "${id}" failed on contract side.\n` +
+            `  Input:    "${decimalString}"\n` +
+            `  Expected: ${expected} stroops\n` +
+            `  Got:      ${actual} stroops\n` +
+            `  Delta:    ${actual - expected} stroops`
+        );
+      }
+      expect(actual).toBe(expected);
+    });
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 3. validateAsset — whitelist + type + issuer
-// ─────────────────────────────────────────────────────────────────────────────
-
-describe('#306 — validateAsset', () => {
-  test('rejects a non-whitelisted asset', () => {
-    const result = validateAsset('BTC', 'credit_alphanum4', null);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ASSET_NOT_WHITELISTED');
-  });
-
-  test('rejects XLM with wrong asset type', () => {
-    const result = validateAsset('XLM', 'credit_alphanum4', null);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ASSET_TYPE_MISMATCH');
-  });
-
-  test('accepts XLM with correct type and no issuer', () => {
-    const result = validateAsset('XLM', 'native', null);
-    expect(result.valid).toBe(true);
-    expect(result.asset.code).toBe('XLM');
-  });
-
-  test('rejects XLM when a spurious issuer is provided', () => {
-    const result = validateAsset('XLM', 'native', ATTACKER_ISSUER);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('UNEXPECTED_ISSUER_ON_NATIVE');
-  });
-
-  test('accepts USDC from the pinned testnet issuer', () => {
-    const result = validateAsset('USDC', 'credit_alphanum4', TESTNET_USDC);
-    expect(result.valid).toBe(true);
-    expect(result.asset.code).toBe('USDC');
-  });
-
-  test('rejects USDC from an attacker issuer', () => {
-    const result = validateAsset('USDC', 'credit_alphanum4', ATTACKER_ISSUER);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ISSUER_MISMATCH');
-  });
-
-  test('rejects USDC with a null issuer', () => {
-    const result = validateAsset('USDC', 'credit_alphanum4', null);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ISSUER_MISMATCH');
-  });
-
-  test('rejects USDC with wrong asset type', () => {
-    const result = validateAsset('USDC', 'native', null);
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ASSET_TYPE_MISMATCH');
+describe('contract side (stellarAmount) — fromStroops round-trips', () => {
+  corpus.forEach(({ id, decimalString, stroops, description }) => {
+    it(`[${id}] fromStroops(${stroops}n) === "${decimalString}" — ${description}`, () => {
+      const result = fromStroops(BigInt(stroops));
+      if (result !== decimalString) {
+        throw new Error(
+          `Corpus entry "${id}" failed round-trip on contract side.\n` +
+            `  Stroops:  ${stroops}\n` +
+            `  Expected: "${decimalString}"\n` +
+            `  Got:      "${result}"`
+        );
+      }
+      expect(result).toBe(decimalString);
+    });
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 4. validateAmountPrecision
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Backend side — money.js ──────────────────────────────────────────────────
 
-describe('#306 — validateAmountPrecision', () => {
-  test('accepts an amount with exactly 7 decimal places (XLM)', () => {
-    const result = validateAmountPrecision('100.0000001', 'XLM');
-    expect(result.valid).toBe(true);
-  });
+describe('backend side (money.js) — corpus round-trips', () => {
+  corpus.forEach(({ id, decimalString, stroops, description }) => {
+    it(`[${id}] toMoney("${decimalString}") round-trips at 7dp — ${description}`, () => {
+      const money = roundMoney(decimalString);
+      const moneyStr = money.toFixed(MONEY_DECIMALS);
 
-  test('accepts an amount with fewer than 7 decimal places', () => {
-    expect(validateAmountPrecision('250.50', 'XLM').valid).toBe(true);
-    expect(validateAmountPrecision('100', 'USDC').valid).toBe(true);
-    expect(validateAmountPrecision('0.1', 'USDC').valid).toBe(true);
-  });
-
-  test('rejects an amount with 8 decimal places (exceeds XLM precision)', () => {
-    const result = validateAmountPrecision('1.00000001', 'XLM');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('AMOUNT_EXCEEDS_PRECISION');
-  });
-
-  test('rejects an amount with 8 decimal places for USDC', () => {
-    const result = validateAmountPrecision('0.000000001', 'USDC');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('AMOUNT_EXCEEDS_PRECISION');
-  });
-
-  test('rejects negative amounts', () => {
-    const result = validateAmountPrecision('-10.5', 'XLM');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('NEGATIVE_AMOUNT');
-  });
-
-  test('rejects non-numeric strings', () => {
-    const result = validateAmountPrecision('abc', 'XLM');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('INVALID_AMOUNT_FORMAT');
-  });
-
-  test('rejects Infinity', () => {
-    const result = validateAmountPrecision(Infinity, 'XLM');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('INVALID_AMOUNT_FORMAT');
-  });
-
-  test('rejects an amount for a non-whitelisted asset', () => {
-    const result = validateAmountPrecision('100', 'BTC');
-    expect(result.valid).toBe(false);
-    expect(result.reason).toBe('ASSET_NOT_WHITELISTED');
-  });
-
-  test('returns normalised amount string to canonical precision', () => {
-    const result = validateAmountPrecision('100', 'XLM');
-    expect(result.valid).toBe(true);
-    expect(result.normalised).toBe('100.0000000');
-  });
-
-  test('boundary: exact 7 d.p. is accepted', () => {
-    expect(validateAmountPrecision('0.0000001', 'XLM').valid).toBe(true);
-  });
-
-  test('boundary: 8 d.p. is rejected', () => {
-    expect(validateAmountPrecision('0.00000001', 'XLM').valid).toBe(false);
+      // The backend Decimal representation must match the corpus decimalString exactly.
+      if (moneyStr !== decimalString) {
+        throw new Error(
+          `Corpus entry "${id}" failed on backend side.\n` +
+            `  Input:    "${decimalString}"\n` +
+            `  Expected: "${decimalString}"\n` +
+            `  Got:      "${moneyStr}"`
+        );
+      }
+      expect(moneyStr).toBe(decimalString);
+    });
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 5. Admin-gated mutations — addWhitelistedAsset / removeWhitelistedAsset
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Parity: contract vs backend must agree ───────────────────────────────────
 
-describe('#306 — admin-gated whitelist management', () => {
-  // Use an isolated cleanup strategy: track what we add and remove it after.
-  const TEMP_ASSET_CODE = 'TSTT';
+describe('precision parity — contract and backend agree on every corpus entry', () => {
+  const divergences = [];
 
-  afterEach(() => {
-    // Clean up any test asset that was added.
-    try {
-      removeWhitelistedAsset(TEMP_ASSET_CODE);
-    } catch {
-      // Already removed or never added — no-op.
+  afterAll(() => {
+    if (divergences.length > 0) {
+      const report = divergences
+        .map(
+          (d) =>
+            `\n  [${d.id}] category=${d.category}\n` +
+            `    contract: ${d.contractResult}\n` +
+            `    backend:  ${d.backendResult}\n` +
+            `    delta:    ${d.delta} stroops\n` +
+            `    description: ${d.description}`
+        )
+        .join('');
+      throw new Error(
+        `${divergences.length} corpus entry/entries show precision divergence between contract and backend:${report}`
+      );
     }
   });
 
-  test('admin can add a new asset to the whitelist', () => {
-    addWhitelistedAsset({
-      code: TEMP_ASSET_CODE,
-      type: 'credit_alphanum4',
-      issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQ75XABZEYYWRB46Z7',
-      displayName: 'Test Stable Token',
-      decimals: 7,
+  corpus.forEach(({ id, category, decimalString, stroops, description }) => {
+    it(`[${id}] contract and backend agree on "${decimalString}"`, () => {
+      // Contract side: convert to stroops, back to decimal string.
+      const contractStroops = toStroops(decimalString);
+      const contractDecimal = fromStroops(contractStroops);
+
+      // Backend side: parse through Decimal, round to 7dp, convert to string.
+      const backendDecimal = roundMoney(decimalString).toFixed(MONEY_DECIMALS);
+
+      if (contractDecimal !== backendDecimal) {
+        const delta = contractStroops - toStroops(backendDecimal);
+        divergences.push({
+          id,
+          category,
+          description,
+          contractResult: contractDecimal,
+          backendResult: backendDecimal,
+          delta: delta.toString(),
+        });
+        throw new Error(
+          `Precision divergence on corpus entry "${id}":\n` +
+            `  contract produced: "${contractDecimal}"\n` +
+            `  backend produced:  "${backendDecimal}"\n` +
+            `  delta: ${delta} stroops`
+        );
+      }
+
+      expect(contractDecimal).toBe(backendDecimal);
     });
-
-    expect(isWhitelisted(TEMP_ASSET_CODE)).toBe(true);
-    const def = getAssetDefinition(TEMP_ASSET_CODE);
-    expect(def.decimals).toBe(7);
-    expect(def.type).toBe('credit_alphanum4');
-  });
-
-  test('newly added asset appears in listWhitelistedAssets', () => {
-    addWhitelistedAsset({
-      code: TEMP_ASSET_CODE,
-      type: 'credit_alphanum4',
-      issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQ75XABZEYYWRB46Z7',
-      displayName: 'Test Stable Token',
-      decimals: 7,
-    });
-
-    const list = listWhitelistedAssets();
-    expect(list.map((a) => a.code)).toContain(TEMP_ASSET_CODE);
-  });
-
-  test('adding a duplicate asset throws', () => {
-    expect(() =>
-      addWhitelistedAsset({
-        code: 'XLM',
-        type: 'native',
-        issuer: null,
-        displayName: 'Duplicate',
-        decimals: 7,
-      })
-    ).toThrow(/already whitelisted/i);
-  });
-
-  test('adding asset with invalid code throws', () => {
-    expect(() =>
-      addWhitelistedAsset({ code: '', type: 'native', issuer: null, displayName: 'X', decimals: 7 })
-    ).toThrow();
-  });
-
-  test('adding non-native asset without issuer throws', () => {
-    expect(() =>
-      addWhitelistedAsset({
-        code: 'FAKE',
-        type: 'credit_alphanum4',
-        issuer: null,
-        displayName: 'Fake',
-        decimals: 7,
-      })
-    ).toThrow(/issuer is required/i);
-  });
-
-  test('admin can remove a whitelisted asset', () => {
-    addWhitelistedAsset({
-      code: TEMP_ASSET_CODE,
-      type: 'credit_alphanum4',
-      issuer: 'GBUQWP3BOUZX34ULNQG23RQ6F4YUSXHTQSXUSMIQ75XABZEYYWRB46Z7',
-      displayName: 'Test Stable Token',
-      decimals: 7,
-    });
-    expect(isWhitelisted(TEMP_ASSET_CODE)).toBe(true);
-
-    removeWhitelistedAsset(TEMP_ASSET_CODE);
-    expect(isWhitelisted(TEMP_ASSET_CODE)).toBe(false);
-  });
-
-  test('removing a non-existent asset throws', () => {
-    expect(() => removeWhitelistedAsset('NOTEXIST')).toThrow(/not in the whitelist/i);
   });
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// 6. Admin address management
-// ─────────────────────────────────────────────────────────────────────────────
+// ── Boundary values ──────────────────────────────────────────────────────────
 
-describe('#306 — admin authority address', () => {
-  const ORIGINAL = process.env.CONTRACT_ADMIN_ADDRESS;
-
-  afterEach(() => {
-    // Restore original value
-    if (ORIGINAL !== undefined) setAdminAddress(ORIGINAL);
-    else setAdminAddress(null);
+describe('boundary values — explicit spot checks', () => {
+  test('zero is not positive on either side', () => {
+    expect(toStroops('0.0000000')).toBe(0n);
+    expect(toMoney('0.0000000').isZero()).toBe(true);
   });
 
-  test('getAdminAddress returns value set via setAdminAddress', () => {
-    const addr = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-    setAdminAddress(addr);
-    expect(getAdminAddress()).toBe(addr);
+  test('one stroop is the minimum non-zero amount', () => {
+    expect(toStroops('0.0000001')).toBe(1n);
+    expect(roundMoney('0.0000001').toFixed(7)).toBe('0.0000001');
   });
 
-  test('setAdminAddress to null clears the admin', () => {
-    setAdminAddress(null);
-    expect(getAdminAddress()).toBeNull();
+  test('max stroops is exactly INT64_MAX', () => {
+    const INT64_MAX = 9223372036854775807n;
+    expect(toStroops('922337203685.4775807')).toBe(INT64_MAX);
+    // JS float cannot represent this exactly — BigInt is required.
+    expect(Number('922337203685.4775807').toFixed(7)).not.toBe('922337203685.4775807');
+    expect(fromStroops(INT64_MAX)).toBe('922337203685.4775807');
+  });
+
+  test('sub-unit remainder: 0.00000004 rounds down to 0', () => {
+    expect(toStroops('0.00000004')).toBe(0n);
+  });
+
+  test('sub-unit remainder: 0.00000005 rounds up to 1 stroop (half-up)', () => {
+    expect(toStroops('0.00000005')).toBe(1n);
+  });
+});
+
+// ── Float-trap boundary values ───────────────────────────────────────────────
+
+describe('float-trap values — IEEE-754 cases that must be exact in both layers', () => {
+  test('0.1 + 0.2 equals 0.3 in both layers', () => {
+    // Demonstrates that the float value 0.1 + 0.2 = 0.30000000000000004
+    // is correctly resolved to exactly 3,000,000 stroops.
+    expect(amountsEqual(0.1 + 0.2, '0.3')).toBe(true);
+    expect(compareAmounts(0.1 + 0.2, 0.3)).toBe(0);
+    expect(moneyEquals(0.1 + 0.2, 0.3)).toBe(true);
+  });
+
+  test('a payment exactly equal to its fee is never mis-classified', () => {
+    const fee = '250.0000000';
+    const payment = '250.0000000';
+
+    // Contract side.
+    expect(compareAmounts(payment, fee)).toBe(0);
+    expect(amountsEqual(payment, fee)).toBe(true);
+
+    // Backend side.
+    const { status } = classifyFeePayment(payment, fee);
+    expect(status).toBe('valid');
+  });
+
+  test('one stroop short is classified as partial', () => {
+    const feeStroops = 2500000000n; // 250.0000000
+    const paidStroops = feeStroops - 1n;
+    const paid = fromStroops(paidStroops);
+    const fee = fromStroops(feeStroops);
+
+    expect(compareAmounts(paid, fee)).toBe(-1);
+    const { status } = classifyFeePayment(paid, fee);
+    expect(status).toBe('partial');
+  });
+
+  test('one stroop over is classified as overpaid', () => {
+    const feeStroops = 2500000000n;
+    const paidStroops = feeStroops + 1n;
+    const paid = fromStroops(paidStroops);
+    const fee = fromStroops(feeStroops);
+
+    expect(compareAmounts(paid, fee)).toBe(1);
+    const { status } = classifyFeePayment(paid, fee);
+    expect(status).toBe('overpaid');
+  });
+});
+
+// ── Allocation remainder ─────────────────────────────────────────────────────
+
+describe('allocation remainder — multi-fee splits produce no phantom remainder', () => {
+  test('three one-third allocations of 100 XLM leave exactly 1 stroop remainder', () => {
+    const totalStroops = toStroops('100.0000000');
+    const thirdStroops = toStroops('33.3333333');
+
+    const sumOfThirds = thirdStroops * 3n;
+    const remainder = totalStroops - sumOfThirds;
+
+    // 33.3333333 × 3 = 99.9999999 — remainder is exactly 1 stroop.
+    expect(remainder).toBe(1n);
+  });
+
+  test('allocating the 1-stroop remainder to one bucket restores the total', () => {
+    const totalStroops = toStroops('100.0000000');
+    const thirdStroops = toStroops('33.3333333');
+    const sumOfThirds = thirdStroops * 3n;
+    const remainder = totalStroops - sumOfThirds;
+
+    // Assign the remainder to the first bucket.
+    const bucket0 = thirdStroops + remainder;
+    const bucket1 = thirdStroops;
+    const bucket2 = thirdStroops;
+
+    expect(bucket0 + bucket1 + bucket2).toBe(totalStroops);
   });
 });

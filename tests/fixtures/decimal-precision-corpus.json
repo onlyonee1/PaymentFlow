@@ -1,0 +1,93 @@
+[
+  {
+    "id": "zero",
+    "category": "boundary",
+    "decimalString": "0.0000000",
+    "stroops": "0",
+    "description": "Zero amount — both sides must agree it is not positive."
+  },
+  {
+    "id": "one-stroop",
+    "category": "boundary",
+    "decimalString": "0.0000001",
+    "stroops": "1",
+    "description": "Minimum non-zero Stellar amount (1 stroop)."
+  },
+  {
+    "id": "one-unit",
+    "category": "boundary",
+    "decimalString": "1.0000000",
+    "stroops": "10000000",
+    "description": "Exactly 1 XLM / USDC — the base unit."
+  },
+  {
+    "id": "max-stroops",
+    "category": "boundary",
+    "decimalString": "922337203685.4775807",
+    "stroops": "9223372036854775807",
+    "description": "INT64_MAX stroops — maximum representable Stellar amount. Not exactly representable as a JS float; must stay in BigInt space."
+  },
+  {
+    "id": "sub-unit-round-down",
+    "category": "sub-unit",
+    "decimalString": "0.0000000",
+    "stroops": "0",
+    "description": "0.00000004 rounds down to 0 stroops (below half-stroop threshold)."
+  },
+  {
+    "id": "sub-unit-round-half-up",
+    "category": "sub-unit",
+    "decimalString": "0.0000001",
+    "stroops": "1",
+    "description": "0.00000005 rounds up to 1 stroop (exactly half — half-up rule applies)."
+  },
+  {
+    "id": "sub-unit-mid-range",
+    "category": "sub-unit",
+    "decimalString": "1.2345678",
+    "stroops": "12345678",
+    "description": "Mid-range value with all 7 decimal places populated."
+  },
+  {
+    "id": "float-trap-0.1-plus-0.2",
+    "category": "float-trap",
+    "decimalString": "0.3000000",
+    "stroops": "3000000",
+    "description": "0.1 + 0.2 = 0.30000000000000004 as a float but exactly 3,000,000 stroops. Both sides must agree these are equal."
+  },
+  {
+    "id": "float-trap-0.7-plus-0.1",
+    "category": "float-trap",
+    "decimalString": "0.8000000",
+    "stroops": "8000000",
+    "description": "0.7 + 0.1 is a classic float imprecision case; exact in stroop/decimal space."
+  },
+  {
+    "id": "float-trap-250-exact",
+    "category": "float-trap",
+    "decimalString": "250.0000000",
+    "stroops": "2500000000",
+    "description": "An exact fee payment of 250 — a float comparison with this value must never mis-classify as over or under."
+  },
+  {
+    "id": "allocation-third",
+    "category": "allocation",
+    "decimalString": "33.3333333",
+    "stroops": "333333333",
+    "description": "One-third of 100 XLM rounded to 7dp. Three of these sum to 99.9999999, not 100 — remainder must be handled explicitly."
+  },
+  {
+    "id": "allocation-remainder",
+    "category": "allocation",
+    "decimalString": "0.0000001",
+    "stroops": "1",
+    "description": "The 1-stroop remainder left after three allocation-third entries — must be assigned to exactly one fee bucket."
+  },
+  {
+    "id": "large-round",
+    "category": "boundary",
+    "decimalString": "100000000.0000000",
+    "stroops": "1000000000000000",
+    "description": "100 million units — exercises the integer path without hitting int64 overflow."
+  }
+]
