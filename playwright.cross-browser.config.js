@@ -72,5 +72,24 @@ module.exports = defineConfig({
         javaScriptEnabled: true,
       },
     },
+
+    // ── Issue #969 — Mobile viewport smoke coverage ───────────────────────
+    // Both projects use a 390×844 viewport (iPhone 14 Pro logical pixels) to
+    // catch horizontal-overflow and touch-target regressions on payment and
+    // fee screens that are only visible at mobile widths.
+    {
+      name: 'mobile_chrome',
+      use:  {
+        ...devices['Pixel 5'],
+        viewport: { width: 390, height: 844 },
+      },
+    },
+    {
+      name: 'mobile_safari',
+      use:  {
+        ...devices['iPhone 14 Pro'],
+        viewport: { width: 390, height: 844 },
+      },
+    },
   ],
 });

@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Mobile layout improvements (#969)**: Payment and fee tables now adapt to stacked card layout below 480 px. Primary action buttons remain reachable without horizontal scrolling. Cross-browser smoke matrix extended with mobile_chrome and mobile_safari viewports (390×844).
+
 ### Documentation
 
 - **Changelog automation policy (#954)**: New `docs/changelog-policy.md` documents which commit types produce entries, required formats, the promotion flow, edge cases (skipped releases, hotfixes), and a map of validation failures to fixes.
+- **Contributor quick start modernization (#953)**: Updated docs/CONTRIBUTOR_QUICK_START.md with verified commands, time expectations, contract simulation steps, and troubleshooting links. Added freshness test that validates all command references against current package.json scripts.
 
 ## 1.0.0 (2026-11-27)
 

@@ -1275,6 +1275,112 @@ html.dark textarea::placeholder { color: var(--text-subtle); }
   .stat-grid { grid-template-columns: 1fr 1fr; }
 }
 
+/* ══════════════════════════════════════════════════════════
+   MOBILE LAYOUT — Issue #969
+   Payment and fee tables: stacked-card layout below 480 px.
+   Primary action buttons: reachable without horizontal scroll at ≤390 px.
+   Pay-fees page grid: single-column column-direction at ≤390 px.
+══════════════════════════════════════════════════════════ */
+
+/* ── Stacked-card table layout (fees page, payment tables) ──
+   Applied only to tables that carry the data-mobile-stack attribute
+   so other .data-table instances (reports, audit logs) are unaffected.    */
+@media (max-width: 480px) {
+  /* Hide the original thead — labels come from data-label pseudo-elements  */
+  table.data-table[data-mobile-stack] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* Each row becomes a card */
+  table.data-table[data-mobile-stack],
+  table.data-table[data-mobile-stack] tbody,
+  table.data-table[data-mobile-stack] tr {
+    display: block;
+    width: 100%;
+  }
+
+  table.data-table[data-mobile-stack] tr {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius, 0.5rem);
+    margin-bottom: 0.75rem;
+    padding: 0.75rem 1rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  }
+
+  table.data-table[data-mobile-stack] tr:last-child {
+    margin-bottom: 0;
+  }
+
+  /* Each cell becomes a flex row: label on the left, value on the right */
+  table.data-table[data-mobile-stack] td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.875rem;
+  }
+
+  table.data-table[data-mobile-stack] td:last-child {
+    border-bottom: none;
+    padding-top: 0.5rem;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  /* Show the column label via the data-label attribute set by JavaScript,
+     or fall back to a generic "—" label when not provided.               */
+  table.data-table[data-mobile-stack] td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  /* ── Action buttons: guaranteed touch target ≥44 px tall ──            */
+  table.data-table[data-mobile-stack] td:last-child .btn {
+    min-height: 44px;
+    padding: 0.6rem 1rem;
+    font-size: 0.875rem;
+    flex: 1 1 auto;
+    text-align: center;
+    justify-content: center;
+  }
+
+  /* ── Primary action buttons outside tables ──
+     Ensures .btn-primary at ≤390 px is full-width and 44 px tall so it
+     is reachable without horizontal scrolling.                            */
+  .page-wrap .btn-primary,
+  .card .btn-primary {
+    min-height: 44px;
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+/* ── Pay-fees page: belt-and-braces column stack at ≤390 px ──
+   The existing 700 px breakpoint already handles most mobile viewports.
+   This rule ensures the grid stays single-column on the narrowest devices. */
+@media (max-width: 390px) {
+  .payfees-grid {
+    grid-template-columns: 1fr;
+    flex-direction: column;
+  }
+}
 
 /* ══════════════════════════════════════════════════════════
    LANDING PAGE (migrated from inline <style> for CSP compliance)

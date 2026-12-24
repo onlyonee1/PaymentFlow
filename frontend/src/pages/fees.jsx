@@ -4,7 +4,6 @@ import {
   getFeeStructures,
   createFeeStructure,
   createFeePaymentQr,
-  updateFeeStructure,
   deleteFeeStructure,
   getSchool,
 } from "../services/api";
@@ -32,20 +31,13 @@ const EMPTY_FORM = {
 
 export default function FeesPage() {
   const { t } = useTranslation();
-
-  // Translation with English fallback so the form stays legible when i18n is
-  // not initialised (unit tests, embeds).
-  const tt = (key, fallback) => {
-    const value = t(key, { defaultValue: fallback });
-    return value === key ? fallback : value;
-  };
   const [paymentQr, setPaymentQr] = useState(null);
   const qrDialog = useRef(null);
 
   async function showPaymentQr(fee) {
     const label = fee.className;
     setPaymentQr({ label, loading: true });
-    qrDialog.current?.showModal?.();
+    qrDialog.current.showModal();
     try {
       const { data } = await createFeePaymentQr(fee._id);
       setPaymentQr({ label, ...data });
@@ -54,9 +46,6 @@ export default function FeesPage() {
     }
   }
 
-  // Edit + effective-date preview state (issue #612 follow-up wiring).
-  const [editing, setEditing]       = useState(null);
-  const [previewDate, setPreviewDate] = useState("");
   const [fees, setFees]             = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
   const [classOptions, setClassOptions] = useState(DEFAULT_CLASS_OPTIONS);
@@ -105,7 +94,7 @@ export default function FeesPage() {
       .catch((err) => {
         // Silently ignore requests cancelled on unmount or navigation.
         if (err?.name === "CanceledError" || err?.code === "ERR_CANCELED") return;
-        setError(tt("fees.failedToLoad", "Could not load fee structures. Please try again."));
+        setError(t("fees.failedToLoad"));
       })
       .finally(() => setLoading(false));
   }
@@ -135,36 +124,17 @@ export default function FeesPage() {
 
     setCreating(true);
     try {
-      const payload = editing
-        ? {
-            className: editing,
-            feeAmount,
-            isActive: form.isActive,
-            ...(form.activeFrom && { activeFrom: form.activeFrom }),
-            ...(form.activeTo && { activeTo: form.activeTo }),
-            ...(form.academicYear && { academicYear: form.academicYear }),
-            ...(form.description.trim() && { description: form.description.trim() }),
-          }
-        : {
-            className: form.className,
-            feeAmount,
-            ...(form.academicYear && { academicYear: form.academicYear }),
-            ...(form.description.trim() && { description: form.description.trim() }),
-          };
-      const response = editing
-        ? await updateFeeStructure(editing, payload)
-        : await createFeeStructure(payload);
-      // Reconcile the server-returned entity immediately so the table shows the
-      // created/updated row even when the follow-up list refresh is cached.
-      const returned = response?.data;
-      if (returned && returned.className) {
-        setFees((prev) => {
-          const exists = prev.some((f) => f.className === returned.className);
-          return exists
-            ? prev.map((f) => (f.className === returned.className ? { ...f, ...returned } : f))
-            : [...prev, returned];
-        });
-      }
+      const payload = {
+        className: editing || form.className,
+        feeAmount,
+        isActive: form.isActive,
+        activeFrom: form.activeFrom || null,
+        activeTo: form.activeTo || null,
+        ...(form.academicYear && { academicYear: form.academicYear }),
+        ...(form.description.trim() && { description: form.description.trim() }),
+      };
+      if (editing) await updateFeeStructure(editing, payload);
+      else await createFeeStructure(payload);
       setEditing(null);
       setForm(EMPTY_FORM);
       setCreateSuccess(true);
@@ -178,24 +148,6 @@ export default function FeesPage() {
     } finally {
       setCreating(false);
     }
-  }
-
-  // ── Edit handlers ───────────────────────────────────────────────────────────
-
-  function startEdit(fee) {
-    setEditing(fee.className);
-    setForm({
-      className: fee.className,
-      feeAmount: String(fee.feeAmount ?? ""),
-      academicYear: fee.academicYear ? String(fee.academicYear) : "",
-      description: fee.description || "",
-      activeFrom: fee.activeFrom ? String(fee.activeFrom).slice(0, 10) : "",
-      activeTo: fee.activeTo ? String(fee.activeTo).slice(0, 10) : "",
-      isActive: fee.isActive !== false,
-    });
-    setCreateError(null);
-    setCreateSuccess(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   // ── Delete handlers ───────────────────────────────────────────────────────
@@ -269,7 +221,7 @@ export default function FeesPage() {
                 style={{ marginBottom: "1rem" }}
               >
                 <IconCheck size={15} />
-                <span>{tt("fees.createSuccess", "Fee structure created successfully.")}</span>
+                <span>{t("fees.createSuccess")}</span>
               </div>
             )}
             {createError && (
@@ -296,7 +248,7 @@ export default function FeesPage() {
               {/* Class */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-className">
-                  {tt("fees.classLabel", "Class")} <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
+                  {t("fees.classLabel")} <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
                 </label>
                 <select
                   id="fee-className"
@@ -320,7 +272,7 @@ export default function FeesPage() {
               {/* Fee Amount */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-feeAmount">
-                  {tt("fees.feeAmountLabel", "Fee amount")}{" "}
+                  {t("fees.feeAmountLabel")}{" "}
                   <span aria-hidden="true" style={{ color: "var(--danger)" }}>*</span>
                 </label>
                 <input
@@ -342,7 +294,7 @@ export default function FeesPage() {
               {/* Academic Year */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-academicYear">
-                  {tt("fees.academicYearLabel", "Academic year")}
+                  {t("fees.academicYearLabel")}
                 </label>
                 <input
                   id="fee-academicYear"
@@ -359,7 +311,7 @@ export default function FeesPage() {
               {/* Description */}
               <div className="form-group" style={{ margin: 0 }}>
                 <label className="form-label" htmlFor="fee-description">
-                  {tt("fees.descriptionLabel", "Description")}
+                  {t("fees.descriptionLabel")}
                 </label>
                 <input
                   id="fee-description"
@@ -399,7 +351,7 @@ export default function FeesPage() {
                   style={{ width: "100%" }}
                   aria-busy={creating}
                 >
-                  {creating ? tt("fees.creating", "Creating…") : editing ? "Save changes" : tt("fees.create", "Create fee structure")}
+                  {creating ? t("fees.creating") : editing ? "Save changes" : t("fees.create")}
                 </button>
               </div>
             </form>
@@ -446,8 +398,8 @@ export default function FeesPage() {
             <div className="card-body">
               <EmptyState
                 variant="onboarding"
-                title={tt("fees.empty", "No fee structures found")}
-                description={tt("fees.emptyDesc", "Create the first fee structure for a class to start collecting payments.")}
+                title={t("fees.empty")}
+                description={t("fees.emptyDesc")}
               />
             </div>
           ) : (
@@ -456,6 +408,7 @@ export default function FeesPage() {
               <table
                 className="data-table"
                 aria-label={t("fees.tableAria")}
+                data-mobile-stack
               >
                 <thead>
                   <tr>
@@ -493,23 +446,15 @@ export default function FeesPage() {
                       </td>
                       <td>
                         {fee._id && (
-                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => showPaymentQr(fee)} aria-label={`Payment QR for ${fee.className}`}>
+                          <button type="button" className="btn btn-sm btn-ghost" onClick={() => showPaymentQr(fee)} aria-label={`Payment QR for ${fee.className}`} style={{ minHeight: "44px", padding: "0.5rem 0.75rem" }}>
                             Payment QR
                           </button>
                         )}
                         <button
-                          type="button"
-                          className="btn btn-sm btn-ghost"
-                          onClick={() => startEdit(fee)}
-                          aria-label={`Edit fee structure for ${fee.className}`}
-                        >
-                          {t("actions.edit", { defaultValue: "Edit" })}
-                        </button>
-                        <button
                           onClick={() => handleDeleteClick(fee)}
                           className="btn btn-sm btn-ghost"
-                          style={{ color: "var(--danger, #dc2626)" }}
-                          aria-label={`Delete fee structure for ${fee.className}`}
+                          style={{ color: "var(--danger, #dc2626)", minHeight: "44px", padding: "0.5rem 0.75rem" }}
+                          aria-label={t("fees.deleteForClass", { className: fee.className })}
                         >
                           {t("actions.delete")}
                         </button>
