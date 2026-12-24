@@ -241,9 +241,20 @@ export default withTranslation()(ErrorBoundary);
  * button that re-mounts the failed subtree, without crashing the rest of the
  * page.
  *
+ * Props:
+ *   label        {string}  Human-readable widget name shown in the fallback UI.
+ *   widgetId     {string}  Machine-readable widget identifier forwarded to error
+ *                          reporting (e.g. "conversion-widget", "dispute-queue").
+ *   routeSegment {string}  Route / page context forwarded to error reporting
+ *                          (e.g. "dashboard", "disputes").
+ *
  * Usage:
- *   <WidgetErrorBoundary label="Payment Summary">
- *     <PaymentSummaryWidget />
+ *   <WidgetErrorBoundary
+ *     label="Conversion Widget"
+ *     widgetId="conversion-widget"
+ *     routeSegment="dashboard"
+ *   >
+ *     <PriceFeedCard />
  *   </WidgetErrorBoundary>
  */
 export class WidgetErrorBoundary extends Component {
@@ -254,20 +265,23 @@ export class WidgetErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
-    console.error(
-      `[WidgetErrorBoundary] Error in "${this.props.label || "widget"}":`,
-      error,
-      info.componentStack
-    );
+    const widgetId     = this.props.widgetId     || this.props.label || "widget";
+    const routeSegment = this.props.routeSegment || (typeof window !== "undefined" ? window.location.pathname : "unknown");
+    const componentStack = info?.componentStack || "";
+
+    reportRenderError(error, componentStack, {
+      section: routeSegment,
+      widgetId,
+    });
   }
 
-  retry() {
+  _handleRetry = () => {
     this.setState((prev) => ({
       hasError: false,
       error: null,
       retryKey: prev.retryKey + 1,
     }));
-  }
+  };
 
   render() {
     if (this.state.hasError) {
@@ -275,6 +289,7 @@ export class WidgetErrorBoundary extends Component {
       return (
         <div
           role="alert"
+          aria-label={`Error in ${label}`}
           style={{
             padding: "1.25rem",
             borderRadius: 8,
@@ -290,7 +305,7 @@ export class WidgetErrorBoundary extends Component {
             Something went wrong loading {label}. Try refreshing this section.
           </p>
           <button
-            onClick={() => this.retry()}
+            onClick={this._handleRetry}
             style={{
               padding: "0.375rem 1rem",
               borderRadius: "6px",
