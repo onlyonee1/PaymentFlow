@@ -1,0 +1,63 @@
+{
+  "payment.saved": {
+    "topic": "payment.saved",
+    "_id": "pay-abc123",
+    "schoolId": "SCH-001",
+    "studentId": "STU-001",
+    "amount": "10.5000000",
+    "asset": "XLM",
+    "txHash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "memo": "SCH-001-STU-001-001",
+    "status": "confirmed",
+    "confirmedAt": "2026-07-28T10:00:00.000Z",
+    "feePaid": true,
+    "createdAt": "2026-07-28T10:00:00.000Z"
+  },
+  "payment.verified": {
+    "topic": "payment.verified",
+    "txHash": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "schoolId": "SCH-001",
+    "studentId": "STU-001",
+    "status": "confirmed",
+    "verifiedAt": "2026-07-28T10:01:00.000Z"
+  },
+  "payment.disputed": {
+    "topic": "payment.disputed",
+    "paymentId": "pay-abc123",
+    "schoolId": "SCH-001",
+    "studentId": "STU-001",
+    "disputeId": "dsp-xyz789",
+    "reason": "Payment amount does not match fee schedule.",
+    "openedAt": "2026-07-28T11:00:00.000Z"
+  },
+  "payment.refunded": {
+    "topic": "payment.refunded",
+    "paymentId": "pay-abc123",
+    "schoolId": "SCH-001",
+    "refundTxHash": "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3",
+    "amount": "10.5000000",
+    "initiatedAt": "2026-07-28T12:00:00.000Z"
+  },
+  "contract.paused": {
+    "topic": "contract.paused",
+    "event": "contract.paused",
+    "performedBy": "pauser-key-1",
+    "role": "ROLE_PAUSER",
+    "timestamp": "2026-07-28T13:00:00.000Z"
+  },
+  "contract.unpaused": {
+    "topic": "contract.unpaused",
+    "event": "contract.unpaused",
+    "performedBy": "admin-key-1",
+    "role": "ROLE_ADMIN",
+    "cooldownWaited": false,
+    "timestamp": "2026-07-28T13:10:00.000Z"
+  },
+  "contract.upgraded": {
+    "topic": "contract.upgraded",
+    "event": "contract.upgraded",
+    "performedBy": "admin-key-1",
+    "role": "ROLE_ADMIN",
+    "timestamp": "2026-07-28T14:00:00.000Z"
+  }
+}

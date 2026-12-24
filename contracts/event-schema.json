@@ -1,0 +1,95 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/onlyonee1/PaymentFlow/contracts/event-schema.json",
+  "title": "PaymentFlow Contract Event Schema",
+  "description": "Machine-readable schema for all contract events emitted by PaymentFlow. This file is the single source of truth. See docs/contract-event-schema.md for changelog and consumer guidance.",
+  "version": "1.0.0",
+  "events": {
+    "payment.saved": {
+      "description": "Emitted after a payment record is successfully persisted to MongoDB.",
+      "topic": "payment.saved",
+      "version": "1",
+      "fields": {
+        "_id":          { "type": "string",  "required": true,  "description": "MongoDB document ID of the payment." },
+        "schoolId":     { "type": "string",  "required": true,  "description": "School that owns this payment." },
+        "studentId":    { "type": "string",  "required": true,  "description": "Student the payment is attributed to." },
+        "amount":       { "type": "string",  "required": true,  "description": "Payment amount as a decimal string (e.g. '10.5000000')." },
+        "asset":        { "type": "string",  "required": true,  "description": "Stellar asset code (e.g. 'XLM', 'USDC')." },
+        "txHash":       { "type": "string",  "required": true,  "description": "Stellar transaction hash." },
+        "memo":         { "type": "string",  "required": true,  "description": "Transaction memo used to attribute the payment." },
+        "status":       { "type": "string",  "required": true,  "description": "Payment status at save time (e.g. 'confirmed', 'overpaid', 'underpaid')." },
+        "confirmedAt":  { "type": "string",  "required": false, "description": "ISO-8601 timestamp when the payment was confirmed on-chain." },
+        "feePaid":      { "type": "boolean", "required": false, "description": "Whether the payment fully covers the owed fee." },
+        "createdAt":    { "type": "string",  "required": true,  "description": "ISO-8601 timestamp when the record was created." }
+      }
+    },
+    "payment.verified": {
+      "description": "Emitted when a payment's on-chain status has been verified against the Stellar ledger.",
+      "topic": "payment.verified",
+      "version": "1",
+      "fields": {
+        "txHash":       { "type": "string",  "required": true,  "description": "Stellar transaction hash." },
+        "schoolId":     { "type": "string",  "required": true,  "description": "School that owns this payment." },
+        "studentId":    { "type": "string",  "required": true,  "description": "Student the payment is attributed to." },
+        "status":       { "type": "string",  "required": true,  "description": "Verified status (e.g. 'confirmed', 'failed')." },
+        "verifiedAt":   { "type": "string",  "required": true,  "description": "ISO-8601 timestamp of verification." }
+      }
+    },
+    "payment.disputed": {
+      "description": "Emitted when a payment dispute is opened.",
+      "topic": "payment.disputed",
+      "version": "1",
+      "fields": {
+        "paymentId":    { "type": "string",  "required": true,  "description": "MongoDB ID of the disputed payment." },
+        "schoolId":     { "type": "string",  "required": true,  "description": "School that owns this payment." },
+        "studentId":    { "type": "string",  "required": true,  "description": "Student the payment is attributed to." },
+        "disputeId":    { "type": "string",  "required": true,  "description": "MongoDB ID of the dispute record." },
+        "reason":       { "type": "string",  "required": true,  "description": "Free-text reason for the dispute." },
+        "openedAt":     { "type": "string",  "required": true,  "description": "ISO-8601 timestamp when the dispute was opened." }
+      }
+    },
+    "payment.refunded": {
+      "description": "Emitted when a payment refund is initiated.",
+      "topic": "payment.refunded",
+      "version": "1",
+      "fields": {
+        "paymentId":    { "type": "string",  "required": true,  "description": "MongoDB ID of the payment being refunded." },
+        "schoolId":     { "type": "string",  "required": true,  "description": "School that owns this payment." },
+        "refundTxHash": { "type": "string",  "required": false, "description": "Stellar transaction hash of the refund, if available." },
+        "amount":       { "type": "string",  "required": true,  "description": "Refund amount as a decimal string." },
+        "initiatedAt":  { "type": "string",  "required": true,  "description": "ISO-8601 timestamp when the refund was initiated." }
+      }
+    },
+    "contract.paused": {
+      "description": "Emitted when the contract is paused via emergencyPauseService.",
+      "topic": "contract.paused",
+      "version": "1",
+      "fields": {
+        "performedBy":  { "type": "string",  "required": true,  "description": "Identity of the caller." },
+        "role":         { "type": "string",  "required": true,  "description": "ROLE_PAUSER or ROLE_ADMIN." },
+        "timestamp":    { "type": "string",  "required": true,  "description": "ISO-8601 wall-clock time of the pause." }
+      }
+    },
+    "contract.unpaused": {
+      "description": "Emitted when the contract is unpaused via emergencyPauseService.",
+      "topic": "contract.unpaused",
+      "version": "1",
+      "fields": {
+        "performedBy":     { "type": "string",  "required": true,  "description": "Identity of the caller." },
+        "role":            { "type": "string",  "required": true,  "description": "ROLE_PAUSER or ROLE_ADMIN." },
+        "cooldownWaited":  { "type": "boolean", "required": true,  "description": "Whether a cooldown was required and observed." },
+        "timestamp":       { "type": "string",  "required": true,  "description": "ISO-8601 wall-clock time of the unpause." }
+      }
+    },
+    "contract.upgraded": {
+      "description": "Emitted when the contract is upgraded via emergencyPauseService.",
+      "topic": "contract.upgraded",
+      "version": "1",
+      "fields": {
+        "performedBy":  { "type": "string",  "required": true,  "description": "Identity of the caller." },
+        "role":         { "type": "string",  "required": true,  "description": "Must be ROLE_ADMIN." },
+        "timestamp":    { "type": "string",  "required": true,  "description": "ISO-8601 wall-clock time of the upgrade." }
+      }
+    }
+  }
+}

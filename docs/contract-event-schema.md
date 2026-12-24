@@ -1,111 +1,155 @@
-# Contract Event Schema for Indexing
+# Contract Event Schema
 
-This specification documents the event schema and indexing requirements for PaymentFlow escrow and smart contracts.
+This document describes the stable event schema for all events emitted by PaymentFlow contracts. The machine-readable single source of truth lives in [`contracts/event-schema.json`](../contracts/event-schema.json).
 
----
-
-## 1. Overview & Objectives
-
-Off-chain services, reconcilers, and indexers require a predictable, versioned stream of contract events to track payments and rebuild projections without relying on raw, untyped ledger data.
-
-Key objectives:
-- **Idempotency**: Indexers must be able to process identical events multiple times without producing duplicate state mutations.
-- **Correlation**: Every event links back to the originating off-chain entity (student ID, payment intent, or operation ID).
-- **Projection Rebuilding**: A complete projection of student balances, escrow holdings, and dispute statuses can be rebuilt purely from replaying historical events.
-- **Versioning & Compatibility**: Strict schema versioning ensuring backward and forward compatibility.
+> **Important:** When adding a new event or modifying an existing one, you must:
+> 1. Update `contracts/event-schema.json`.
+> 2. Add a sample fixture to `tests/fixtures/contractEventSamples.json`.
+> 3. Add a changelog entry to this file (see [Changelog](#changelog) below).
+>
+> The build validates that every event emitted by the application is present in the schema. Consumer conformance tests decode all sample fixtures.
 
 ---
 
-## 2. Event Envelope Structure
+## Overview
 
-Every emitted event conforms to a standardized envelope:
+Events follow a consistent envelope structure:
 
-```json
-{
-  "eventId": "<txHash>:<topic>:<index>",
-  "eventVersion": "1.0.0",
-  "topic": "deposit | release | refund | dispute",
-  "contractId": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-  "ledger": 1234567,
-  "txHash": "a1b2c3d4e5f6...",
-  "timestamp": "2026-09-27T12:00:00.000Z",
-  "correlationId": "op_release_001",
-  "payload": { ... }
-}
-```
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `event` / `topic` | string | yes | Identifies the event type (e.g. `payment.saved`). |
+| All event-specific fields | varies | see per-event | Payload fields documented below. |
+
+Topics are namespaced by domain: `payment.*` for payment lifecycle, `contract.*` for contract administration.
 
 ---
 
-## 3. Topic Payloads
+## Events
 
-### 3.1 `deposit`
-Emitted when funds are locked into escrow for a student.
-- `payer`: Stellar public key of the depositor / parent.
-- `studentId`: Student identifier.
-- `schoolId`: School tenant identifier.
-- `asset`: `{ code, type, issuer }`.
-- `amountStroops`: Exact integer stroops as a string/number.
-- `amountDecimal`: Exact 7-decimal representation string.
-- `memo`: Stellar memo text.
+### `payment.saved`
 
-### 3.2 `release`
-Emitted when escrowed funds are released to the school.
-- `beneficiary`: School wallet destination.
-- `studentId`: Student identifier.
-- `schoolId`: School tenant identifier.
-- `asset`: `{ code, type, issuer }`.
-- `amountStroops`: Released amount in stroops.
-- `amountDecimal`: Human-readable 7-decimal string.
-- `authorizedBy`: Operator or contract administrator address.
+Emitted after a payment record is successfully persisted to MongoDB.
 
-### 3.3 `refund`
-Emitted when funds are refunded back to the payer.
-- `recipient`: Destination refund wallet address.
-- `studentId`: Student identifier.
-- `schoolId`: School tenant identifier.
-- `asset`: `{ code, type, issuer }`.
-- `amountStroops`: Refund amount in stroops.
-- `amountDecimal`: Human-readable 7-decimal string.
-- `reason`: Explanation for refund.
-- `authorizedBy`: Authorizing identity.
+**Source:** `backend/src/events/paymentEvents.js` via `transactionService.savePayment`
 
-### 3.4 `dispute`
-Emitted when a dispute is opened, updated, or settled.
-- `disputeId`: Unique dispute identifier.
-- `studentId`: Student identifier.
-- `schoolId`: School tenant identifier.
-- `initiator`: Dispute filer address.
-- `status`: `'opened'` | `'under_review'` | `'resolved_refund'` | `'resolved_release'` | `'dismissed'`.
-- `amountStroops`: Disputed amount in stroops.
-- `amountDecimal`: 7-decimal string.
-- `reason`: Dispute grounds.
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `_id` | string | yes | MongoDB document ID of the payment. |
+| `schoolId` | string | yes | School that owns this payment. |
+| `studentId` | string | yes | Student the payment is attributed to. |
+| `amount` | string | yes | Decimal string (e.g. `"10.5000000"`). |
+| `asset` | string | yes | Stellar asset code (e.g. `"XLM"`, `"USDC"`). |
+| `txHash` | string | yes | Stellar transaction hash. |
+| `memo` | string | yes | Transaction memo used to attribute the payment. |
+| `status` | string | yes | `"confirmed"`, `"overpaid"`, or `"underpaid"`. |
+| `confirmedAt` | string | no | ISO-8601 on-chain confirmation time. |
+| `feePaid` | boolean | no | Whether the payment fully covers the owed fee. |
+| `createdAt` | string | yes | ISO-8601 record creation time. |
 
 ---
 
-## 4. Idempotent Indexer Guidelines
+### `payment.verified`
 
-Indexers maintaining projections must:
-1. Maintain a persistent set or index of processed `eventId` values.
-2. If `eventId` is already present in the store, acknowledge the event immediately as a no-op without mutating projection balances.
-3. Validate `eventVersion` — reject unsupported major versions while tolerating additive non-breaking fields in minor/patch versions.
+Emitted when a payment's on-chain status has been verified against the Stellar ledger.
 
-## Payment Registry batch fees
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `txHash` | string | yes | Stellar transaction hash. |
+| `schoolId` | string | yes | School that owns this payment. |
+| `studentId` | string | yes | Student the payment is attributed to. |
+| `status` | string | yes | `"confirmed"` or `"failed"`. |
+| `verifiedAt` | string | yes | ISO-8601 verification time. |
 
-`POST /api/payments/batch-intent` accepts `studentId`, the payer's Stellar
-public key as `payer`, and 1–10 distinct `feeIds` (the student's fee category
-identifiers). Include the school context and an idempotency key. The response
-contains intent IDs, their amounts, the transaction hash, and unsigned XDR.
-The payer signs the XDR and submits it to the configured Soroban network.
-To record the payment, call `POST /api/payments/batch-confirm` in the same
-school context with the original `txHash` and its inclusion `ledger`. Retry
-while it returns HTTP 202. This flow requires `PAYMENT_REGISTRY_CONTRACT_ID`,
-`SOROBAN_RPC_URL`, and transactional MongoDB.
+---
 
-A successful registry invocation emits one contract event with topics
-`["registry", "PaymentsBatchRegistered"]`. Its data map contains
-`schemaVersion: 1`, `payment_ids`, `payments` (each containing
-`payment_id` and `amount_stroops`), `payer`, `recipient`, and `asset`.
-Amounts are i128 stroops. The backend checks every item against the original
-batch intent and expected XLM asset contract before crediting the fees. It
-retains the shared ledger hash as `transactionHash` on each resulting
-payment record.
+### `payment.disputed`
+
+Emitted when a payment dispute is opened.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `paymentId` | string | yes | MongoDB ID of the disputed payment. |
+| `schoolId` | string | yes | School that owns this payment. |
+| `studentId` | string | yes | Student the payment is attributed to. |
+| `disputeId` | string | yes | MongoDB ID of the dispute record. |
+| `reason` | string | yes | Free-text reason for the dispute. |
+| `openedAt` | string | yes | ISO-8601 dispute open time. |
+
+---
+
+### `payment.refunded`
+
+Emitted when a payment refund is initiated.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `paymentId` | string | yes | MongoDB ID of the payment being refunded. |
+| `schoolId` | string | yes | School that owns this payment. |
+| `refundTxHash` | string | no | Stellar transaction hash of the refund. |
+| `amount` | string | yes | Refund amount as a decimal string. |
+| `initiatedAt` | string | yes | ISO-8601 refund initiation time. |
+
+---
+
+### `contract.paused`
+
+Emitted when the contract is paused. See [docs/contract-emergency.md](./contract-emergency.md).
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `performedBy` | string | yes | Identity of the caller. |
+| `role` | string | yes | `"ROLE_PAUSER"` or `"ROLE_ADMIN"`. |
+| `timestamp` | string | yes | ISO-8601 wall-clock time. |
+
+---
+
+### `contract.unpaused`
+
+Emitted when the contract is unpaused.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `performedBy` | string | yes | Identity of the caller. |
+| `role` | string | yes | `"ROLE_PAUSER"` or `"ROLE_ADMIN"`. |
+| `cooldownWaited` | boolean | yes | Whether a cooldown was required and observed. |
+| `timestamp` | string | yes | ISO-8601 wall-clock time. |
+
+---
+
+### `contract.upgraded`
+
+Emitted when the contract is upgraded.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `performedBy` | string | yes | Identity of the caller. |
+| `role` | string | yes | Must be `"ROLE_ADMIN"`. |
+| `timestamp` | string | yes | ISO-8601 wall-clock time. |
+
+---
+
+## Adding a New Event
+
+1. Add the event definition to `contracts/event-schema.json` under `"events"`.
+2. Add at least one sample payload to `tests/fixtures/contractEventSamples.json`.
+3. Ensure the emitting code uses the exact topic string defined in the schema.
+4. Add a changelog entry below with the date and a description.
+5. Run `node scripts/validate-event-schema.js` to confirm the schema is valid JSON and all fixture topics are present.
+
+---
+
+## Changelog
+
+| Date | Version | Change |
+|------|---------|--------|
+| 2026-07-28 | 1.0.0 | Initial stable schema: `payment.saved`, `payment.verified`, `payment.disputed`, `payment.refunded`, `contract.paused`, `contract.unpaused`, `contract.upgraded`. Added machine-readable `contracts/event-schema.json`, fixture file, conformance tests, and build validator. (#909) |
+
+---
+
+## References
+
+- [`contracts/event-schema.json`](../contracts/event-schema.json) — machine-readable schema (single source of truth)
+- [`tests/fixtures/contractEventSamples.json`](../tests/fixtures/contractEventSamples.json) — sample event payloads for conformance tests
+- [`tests/contractEventSchema.test.js`](../tests/contractEventSchema.test.js) — consumer conformance tests
+- [`scripts/validate-event-schema.js`](../scripts/validate-event-schema.js) — build-time schema validator
+- [docs/contract-events.md](./contract-events.md) — consumer-facing event descriptions

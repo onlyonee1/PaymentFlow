@@ -12,7 +12,7 @@
     "test:docker-healthcheck": "cross-env RUN_DOCKER_COMPOSE_HEALTHCHECK_TESTS=true jest tests/dockerComposeHealthCheck.test.js --forceExit",
     "seed": "node scripts/seed-test-data.js",
     "check-version-drift": "node scripts/check-version-drift.js",
-    "test:threat-model-coverage": "jest tests/threat-model-traceability.test.js --forceExit"
+    "validate:events": "node scripts/validate-event-schema.js"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
