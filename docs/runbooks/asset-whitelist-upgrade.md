@@ -82,12 +82,13 @@ Coordinate with school operators before removal — any payment using the remove
 
 ## Decimal Precision Rules
 
-| Asset | Max Decimal Places | Smallest Unit    |
-|-------|-------------------|------------------|
-| XLM   | 7                 | 0.0000001 XLM (1 stroop) |
-| USDC  | 7                 | 0.0000001 USDC   |
-
-Amounts with more precision than listed above are rejected with `AMOUNT_EXCEEDS_PRECISION` before they reach the Stellar network. This prevents unresolvable on-chain states caused by rounding.
+Decimal places, storage units, serialization and rounding for asset amounts are
+defined authoritatively in [`../amount-precision.md`](../amount-precision.md).
+Amounts with more precision than the whitelisted asset supports are rejected
+**before** the transaction reaches the Stellar network — with
+`DECIMAL_PRECISION_EXCEEDED` at the contract/submission gate — which prevents
+unresolvable on-chain states caused by rounding. The authoritative document also
+lists the per-layer rejection codes to use when triaging a rejected amount.
 
 ---
 

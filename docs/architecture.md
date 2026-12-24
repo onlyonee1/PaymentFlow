@@ -640,7 +640,9 @@ elsewhere in the codebase (`paymentLimitsService.js`,
 it to the verification path unifies on an existing pattern rather than adding
 a fourth. Integer Stellar stroops (`utils/stellarAmount.js`, used by
 `stellarService.js`) remain the right choice for on-chain amount parsing and
-comparison, and are unaffected by this change.
+comparison, and are unaffected by this change. The authoritative statement of
+amount units, serialization, rounding and display is
+[`amount-precision.md`](./amount-precision.md).
 
 `backend/src/utils/money.js` is the canonical entry point for this path:
 

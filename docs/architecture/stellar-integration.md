@@ -398,7 +398,7 @@ sequenceDiagram
 
 ### 5.2 Contract Asset Validation Flow
 
-Defined in `contractAssetValidation.js`. Enforces strict issuer pinning for credit assets and exact stroop-precision decimal conversion.
+Defined in `contractAssetValidation.js`. Enforces strict issuer pinning for credit assets and exact stroop-precision decimal conversion, per the authoritative precision rules in [`amount-precision.md`](../amount-precision.md).
 
 ```mermaid
 sequenceDiagram

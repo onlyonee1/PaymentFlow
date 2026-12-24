@@ -1,104 +1,57 @@
-# Contract Asset Validation — Upgradeable Issuer Allowlists
+# Contract Asset and Decimal Validation Specification
 
-## Overview
+This specification documents the asset identity and decimal arithmetic rules enforced by PaymentFlow contracts and their off-chain integration layer.
 
-Asset issuers that the payment system trusts are managed through a governed
-allowlist in `contracts/issuerAllowlist.js` rather than being baked into
-deployment-time configuration.  This lets operators add new venues (e.g. an
-additional USDC issuer) or revoke a compromised issuer without a full
-redeployment.
+---
 
-## Entry Points
+## 1. Background & Scope
 
-### `addIssuer(assetCode, issuer, actorId)`
+Asset identity and precision mismatches can lead to:
+- Accepting illegitimate or spoofed credit tokens (financial loss).
+- Off-by-one or sub-stroop precision truncation errors (locked or unreconciled balances).
+- Underflow (zero or dust transactions creating spam/orphan state) or overflow (integer truncation or contract reverts).
 
-Adds `issuer` to the allowlist for `assetCode`.  The caller identified by
-`actorId` must have been registered as an admin via `registerAdmin`.  Returns
-`{ assetCode, issuer, wasAlreadyPresent }`.
+To prevent state corruption, all money-moving operations must execute strict asset identity and amount boundary validation **prior** to state mutation.
 
-Adding an issuer that is already present is idempotent — the allowlist is
-unchanged — but the `issuer:added` event still fires with
-`wasAlreadyPresent: true` for auditability.
+---
 
-### `removeIssuer(assetCode, issuer, actorId, options?)`
+## 2. Accepted Asset Identifiers & Issuer Rules
 
-Removes `issuer` from the allowlist for `assetCode`.  Throws with
-`err.code === 'INFLIGHT_PAYMENTS'` if any in-flight payments are associated
-with that issuer, unless `options.force === true` is passed.
+### 2.1 Native Asset (XLM)
+- **Identifier**: `XLM:native` (or `native`, `XLM`)
+- **Type**: `native`
+- **Issuer**: Must be `null` / empty. Any transaction specifying an issuer for native XLM is strictly rejected with `ISSUER_NOT_ALLOWED`.
+- **Decimals**: 7 — precision rules are defined in [`amount-precision.md`](./amount-precision.md).
 
-## Admin Authorization
+### 2.2 Credit Assets (USDC)
+- **Identifier**: `USDC:<canonical_issuer>`
+- **Type**: `credit_alphanum4`
+- **Issuer**: Must be explicitly present and match the canonical issuer configured for the network (e.g. Circle testnet or mainnet issuer).
+- **Security Rule**: Any non-matching issuer is rejected with `INVALID_ISSUER` before processing.
+- **Decimals**: 7 — precision rules are defined in [`amount-precision.md`](./amount-precision.md).
 
-Only actors registered via `registerAdmin(actorId)` may call `addIssuer` or
-`removeIssuer`.  Unauthorized attempts throw with `err.code === 'UNAUTHORIZED'`
-and produce no event.
+---
 
-```js
-const { registerAdmin, addIssuer } = require('./contracts/issuerAllowlist');
+## 3. Decimal Conversion & Amount Boundaries
 
-registerAdmin('ops-admin-01');
-addIssuer('USDC', 'G...NEWISSUER', 'ops-admin-01');
-```
+Storage units, serialization, rounding and display rules for amounts — including
+the stroop boundaries and the per-layer rejection codes — are defined
+authoritatively in [`amount-precision.md`](./amount-precision.md). This section
+keeps only the contract-layer rejection codes so the gatekeeper's behaviour
+stays visible next to the asset rules:
 
-## Events
+| Condition | Rejection code |
+|---|---|
+| Amount missing / not a plain decimal | `AMOUNT_REQUIRED` / `INVALID_AMOUNT_FORMAT` |
+| Amount exactly zero | `AMOUNT_ZERO` |
+| Amount negative | `AMOUNT_NEGATIVE` |
+| Non-zero amount below 1 stroop | `AMOUNT_UNDERFLOW` |
+| Amount above the int64 stroop bound | `AMOUNT_OVERFLOW` |
+| More decimal places than the asset supports | `DECIMAL_PRECISION_EXCEEDED` |
 
-Every successful mutation emits an event on the `events` emitter exported from
-the module.  Both events include `previousIssuers`, `currentIssuers`,
-`actorId`, and `timestamp` so subscribers can reconstruct the full history.
+## 4. Off-Chain Parity Guarantee
 
-| Event | Trigger | Key Fields |
-| --- | --- | --- |
-| `issuer:added` | `addIssuer` succeeds | `assetCode`, `issuer`, `previousIssuers`, `currentIssuers`, `wasAlreadyPresent`, `actorId`, `timestamp` |
-| `issuer:removed` | `removeIssuer` succeeds | `assetCode`, `issuer`, `previousIssuers`, `currentIssuers`, `forced`, `actorId`, `timestamp` |
-
-```js
-const { events } = require('./contracts/issuerAllowlist');
-
-events.on('issuer:added', (payload) => {
-  auditLog.write('issuer_allowlist_changed', payload);
-});
-```
-
-## In-Flight Payment Protection
-
-Before removing an issuer, callers should ensure no payments are in transit.
-The module tracks this internally via `markInFlight(issuer)` and
-`markSettled(issuer)`.  The payment submission path calls `markInFlight`
-before broadcasting to Stellar; the confirmation path calls `markSettled`.
-
-Attempting to remove an issuer with `inFlightCount > 0` without the force flag
-produces:
-
-```
-Error: Cannot remove issuer "G...": 2 in-flight payment(s) pending.
-       Pass { force: true } to override.
-  code: 'INFLIGHT_PAYMENTS'
-  inFlightCount: 2
-```
-
-The force flag is intended for emergency revocation of a compromised issuer and
-should produce an audit event reviewed by a second operator.
-
-## Querying the Allowlist
-
-```js
-const { isAllowed, getAllowlist } = require('./contracts/issuerAllowlist');
-
-isAllowed('USDC', 'G...ISSUER');   // → true | false
-getAllowlist('USDC');               // → ['G...AAA', 'G...BBB']
-```
-
-## Tests
-
-`tests/contractAssetValidation.test.js` covers:
-
-- Add / remove happy paths and event shapes.
-- Unauthorized attempts.
-- In-flight protection (blocked removal, settled removal, force override).
-- Multi-asset isolation.
-- Idempotent add.
-
-Run with:
-
-```bash
-npx jest tests/contractAssetValidation.test.js
-```
+Off-chain services (`stellarConfig.js`, `stellarAmount.js`, and Horizon ingestion) must enforce the exact same criteria as on-chain contracts:
+1. `isAcceptedAsset(code, type, issuer)` enforces code, type, and issuer match.
+2. Amount conversion, rounding and serialization follow [`amount-precision.md`](./amount-precision.md); `stellarAmount.js` is the canonical off-chain implementation.
+3. `validateContractAssetAndAmount` acts as the authoritative gatekeeper before state mutation.

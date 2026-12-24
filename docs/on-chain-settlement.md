@@ -130,7 +130,7 @@ Key transaction fields used by PaymentFlow:
 | `ledger_attr` | Ledger sequence number — used to compute confirmation depth |
 | `created_at` | Ledger timestamp — stored as `confirmedAt` |
 | `source_account` | Sender address — stored as `senderAddress` for fraud detection |
-| `fee_charged` | Network fee in stroops — stored as `networkFee` |
+| `fee_charged` | Network fee in stroops — stored as `networkFee` after the conversion defined in [`amount-precision.md`](./amount-precision.md) |
 
 ### Stage 3 — Backend Detection
 
