@@ -408,6 +408,22 @@ function Dashboard() {
   ];
 
 
+  // Pagination transition state (#860): the initial load shows skeleton rows,
+  // while a page/filter transition keeps the previous rows rendered in a
+  // dimmed, non-interactive state until the new page arrives. Empty states are
+  // only derived from a COMPLETED fetch that returned zero rows.
+  const studentsInitialLoading = studentsLoading && students.length === 0;
+  const studentsTransitioning = studentsLoading && students.length > 0;
+  const studentsLoadState = studentsError
+    ? "error"
+    : studentsTransitioning
+      ? "transition"
+      : studentsLoading
+        ? "loading"
+        : students.length > 0
+          ? "populated"
+          : "empty";
+
   return (
     <>
       <SseDegradedBanner degraded={degraded} connectionStatus={connectionStatus} />
@@ -768,7 +784,7 @@ function Dashboard() {
 
           {/* Table */}
           <WidgetErrorBoundary label="student table">
-            {studentsError ? (
+            {studentsError && students.length === 0 ? (
               <div className="card-body">
                 <EmptyState
                     variant="error"
@@ -777,8 +793,39 @@ function Dashboard() {
                   action={studentsRetryable ? { label: t("actions.retry"), onClick: () => fetchStudents(cursor, debouncedSearch, statusFilter, classFilter) } : undefined}
                 />
               </div>
-            ) : studentsLoading || students.length > 0 ? (
-              <div style={{ overflowX: "auto" }} aria-busy={studentsLoading} aria-label={t("dashboard.studentTableAria")}>
+            ) : studentsLoading || students.length > 0 || studentsError ? (
+              <div
+                data-testid="students-table-container"
+                data-load-state={studentsLoadState}
+                aria-busy={studentsLoading}
+                aria-label={t("dashboard.studentTableAria")}
+                style={{
+                  overflowX: "auto",
+                  opacity: studentsTransitioning ? 0.55 : 1,
+                  pointerEvents: studentsTransitioning ? "none" : "auto",
+                  transition: "opacity 0.15s ease",
+                }}
+              >
+                {studentsError && students.length > 0 && (
+                  <div
+                    role="alert"
+                    data-testid="students-pagination-error"
+                    className="alert alert-danger"
+                    style={{ margin: "1rem 1.25rem 0" }}
+                  >
+                    <IconAlertTriangle size={16} />
+                    <span style={{ flex: 1 }}>{studentsError}</span>
+                    {studentsRetryable && (
+                      <button
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => fetchStudents(cursor, debouncedSearch, statusFilter, classFilter)}
+                        style={{ color: "inherit", borderColor: "currentColor", opacity: 0.8 }}
+                      >
+                        {t("actions.retry")}
+                      </button>
+                    )}
+                  </div>
+                )}
                 <table
                   {...studentGridProps}
                   role="grid"
@@ -798,10 +845,14 @@ function Dashboard() {
                       <th role="columnheader" data-grid-cell scope="col"></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {studentsLoading ? (
+                  <tbody
+                    className={studentsTransitioning ? "tbody-transitioning" : undefined}
+                    style={studentsTransitioning ? { pointerEvents: "none", userSelect: "none" } : undefined}
+                    aria-live="polite"
+                  >
+                    {studentsInitialLoading ? (
                       Array.from({ length: 6 }).map((_, i) => (
-                        <SkeletonTableRow key={i} index={i} />
+                        <SkeletonTableRow key={i} index={i} rowHeight={48} />
                       ))
                     ) : students.length === 0 ? (
                       <tr>
@@ -850,6 +901,7 @@ function Dashboard() {
                             onClick={() => handleRowClick(s.studentId)}
                             aria-expanded={isExpanded}
                             aria-label={isExpanded ? t("dashboard.collapseRow") : t("dashboard.expandRow")}
+                            aria-disabled={studentsTransitioning || undefined}
                           >
                             <td role="gridcell" data-grid-cell className="col-mono">{s.studentId}</td>
                             <td role="gridcell" data-grid-cell className="student-row-name">{s.name}</td>
@@ -938,7 +990,21 @@ function Dashboard() {
 
           {/* Pagination */}
           {(pagination.prevCursor || pagination.nextCursor) && (
-            <nav aria-label={t("dashboard.paginationAria")}>
+            <nav aria-label={t("dashboard.paginationAria")} data-testid="students-pagination">
+              {/* Announce the in-flight transition so the retained rows are not
+                  mistaken for the new page (#860). */}
+              <p
+                aria-live="polite"
+                data-testid="pagination-load-status"
+                style={{
+                  display: studentsTransitioning ? "block" : "none",
+                  margin: "0.75rem 1.25rem 0",
+                  fontSize: "0.8125rem",
+                  color: "var(--text-muted)",
+                }}
+              >
+                {t("dashboard.studentsLoadingAria")}
+              </p>
               <button className="page-btn" disabled={studentsLoading || !pagination.prevCursor}
                 onClick={() => fetchStudents(pagination.prevCursor, debouncedSearch, statusFilter, classFilter)}>
                 {t("actions.previousPage")}

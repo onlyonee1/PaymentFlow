@@ -2034,3 +2034,8 @@ html.dark textarea::placeholder { color: var(--text-subtle); }
   flex-direction: row-reverse;
 }
 
+
+/* Pagination transitions — Issue #860: previous rows stay mounted, dimmed and
+   non-interactive until the next page arrives; skeleton rows match row height. */
+.data-table tbody.tbody-transitioning tr { cursor: default; }
+.data-table tbody tr[aria-disabled="true"] td { color: var(--text-muted); }

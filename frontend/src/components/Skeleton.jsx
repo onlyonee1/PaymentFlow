@@ -86,17 +86,26 @@ export function SkeletonStatCard() {
  * A skeleton `<tr>` row whose cells match the dashboard student table columns:
  *   Student ID | Name | Class (sm) | Fee (sm) | Status (xs) | Action button
  *
- * @param {{ index?: number }} props
+ * `rowHeight` pins every cell (and therefore the row) to the same height as a
+ * populated data row, so swapping skeleton rows for real rows on pagination
+ * transitions causes no layout shift (#860).
+ *
+ * @param {{ index?: number, rowHeight?: number }} props
  */
-export function SkeletonTableRow({ index = 0 }) {
+export function SkeletonTableRow({ index = 0, rowHeight = 48 }) {
+  const cellStyle = {
+    height: `${rowHeight}px`,
+    padding: "0 1.1rem",
+    verticalAlign: "middle",
+  };
   return (
-    <tr aria-hidden="true" key={index}>
-      <td><SkeletonBlock height={12} width={72} /></td>
-      <td><SkeletonBlock height={12} width={130} /></td>
-      <td className="col-hide-sm"><SkeletonBlock height={12} width={44} /></td>
-      <td className="col-hide-sm"><SkeletonBlock height={12} width={56} /></td>
-      <td className="col-hide-xs"><SkeletonBlock height={20} width={52} borderRadius={20} /></td>
-      <td><SkeletonBlock height={28} width={42} borderRadius={6} /></td>
+    <tr aria-hidden="true" key={index} data-testid="skeleton-table-row">
+      <td style={cellStyle}><SkeletonBlock height={16} width={72} /></td>
+      <td style={cellStyle}><SkeletonBlock height={16} width={130} /></td>
+      <td style={cellStyle} className="col-hide-sm"><SkeletonBlock height={16} width={44} /></td>
+      <td style={cellStyle} className="col-hide-sm"><SkeletonBlock height={16} width={56} /></td>
+      <td style={cellStyle} className="col-hide-xs"><SkeletonBlock height={20} width={52} borderRadius={20} /></td>
+      <td style={cellStyle}><SkeletonBlock height={28} width={42} borderRadius={6} /></td>
     </tr>
   );
 }
