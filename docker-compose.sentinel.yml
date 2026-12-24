@@ -13,10 +13,11 @@
 #
 # To test failover manually:
 #   docker compose -f docker-compose.yml -f docker-compose.sentinel.yml \
-#     exec redis-primary redis-cli DEBUG SLEEP 30
+#     exec redis redis-cli DEBUG SLEEP 30
 # The sentinels should elect a replica as the new primary within ~10 s.
 #
 # See deploy/runbook-redis-sentinel.md for full operational guidance.
+# See deploy/sentinel-compose-deltas.md for intentional deviations from production.
 
 version: "3.8"
 
@@ -25,7 +26,14 @@ services:
   redis:
     # Repurpose the base redis service as the Sentinel primary.
     image: redis:7-alpine
-    command: redis-server --save "" --appendonly no
+    # min-replicas-to-write and min-replicas-max-lag mirror production sentinel.conf
+    # so that writes are refused rather than silently lost when both replicas are down.
+    command: >
+      redis-server
+      --save ""
+      --appendonly no
+      --min-replicas-to-write 1
+      --min-replicas-max-lag 10
     networks:
       - backend-db
     healthcheck:
@@ -67,6 +75,8 @@ services:
         echo "sentinel down-after-milliseconds mymaster 5000" >> /tmp/sentinel.conf &&
         echo "sentinel failover-timeout mymaster 10000" >> /tmp/sentinel.conf &&
         echo "sentinel parallel-syncs mymaster 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-to-write 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-max-lag 10" >> /tmp/sentinel.conf &&
         redis-sentinel /tmp/sentinel.conf
       '
     ports:
@@ -76,6 +86,12 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "SENTINEL", "masters"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
 
   # ── Sentinel 2 ───────────────────────────────────────────────────────────
@@ -87,6 +103,8 @@ services:
         echo "sentinel down-after-milliseconds mymaster 5000" >> /tmp/sentinel.conf &&
         echo "sentinel failover-timeout mymaster 10000" >> /tmp/sentinel.conf &&
         echo "sentinel parallel-syncs mymaster 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-to-write 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-max-lag 10" >> /tmp/sentinel.conf &&
         redis-sentinel /tmp/sentinel.conf
       '
     ports:
@@ -96,6 +114,12 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "SENTINEL", "masters"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
 
   # ── Sentinel 3 ───────────────────────────────────────────────────────────
@@ -107,6 +131,8 @@ services:
         echo "sentinel down-after-milliseconds mymaster 5000" >> /tmp/sentinel.conf &&
         echo "sentinel failover-timeout mymaster 10000" >> /tmp/sentinel.conf &&
         echo "sentinel parallel-syncs mymaster 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-to-write 1" >> /tmp/sentinel.conf &&
+        echo "sentinel min-slaves-max-lag 10" >> /tmp/sentinel.conf &&
         redis-sentinel /tmp/sentinel.conf
       '
     ports:
@@ -116,6 +142,12 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "26379", "SENTINEL", "masters"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     restart: unless-stopped
 
   # ── Override backend to use Sentinel ─────────────────────────────────────

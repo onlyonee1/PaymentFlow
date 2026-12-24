@@ -1,0 +1,46 @@
+name: Sentinel Failover Drill
+
+on:
+  push:
+    paths:
+      - "docker-compose.sentinel.yml"
+      - "scripts/sentinel-failover-drill.sh"
+  pull_request:
+    paths:
+      - "docker-compose.sentinel.yml"
+      - "scripts/sentinel-failover-drill.sh"
+  schedule:
+    # Every Monday at 02:00 UTC
+    - cron: "0 2 * * 1"
+
+jobs:
+  failover-drill:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          echo "MONGO_ROOT_USERNAME=root" >> .env
+          echo "MONGO_ROOT_PASSWORD=testpassword" >> .env
+          echo "JWT_SECRET=testsecretfortesting123456789012" >> .env
+          echo "SCHOOL_WALLET_ADDRESS=GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" >> .env
+
+      - name: Start sentinel stack
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.sentinel.yml \
+            up -d redis redis-replica-1 redis-replica-2 sentinel1 sentinel2 sentinel3
+
+      - name: Wait for sentinels to initialize
+        run: sleep 20
+
+      - name: Run failover drill
+        run: bash scripts/sentinel-failover-drill.sh
+
+      - name: Tear down stack
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.sentinel.yml down
