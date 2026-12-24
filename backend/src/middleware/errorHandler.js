@@ -115,4 +115,4 @@ function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 }
 
-module.exports = { successResponse, errorResponse, globalErrorHandler, notFoundHandler, asyncHandler };
+module.exports = { successResponse, errorResponse, globalErrorHandler, notFoundHandler, asyncHandler, ERROR_STATUS_MAP };
