@@ -1,6 +1,45 @@
 {
-  "description": "Per-entrypoint gzipped bundle size budgets. CI fails if any entrypoint exceeds its budget.",
+  "description": "Per-route frontend bundle size budgets (Issue #866). Uncompressed route initial JS, gzipped route JS, shared bundle and per-chunk caps all live here. Budget values are reviewed configuration: they change only through a PR that edits this file — environment-variable overrides are deliberately NOT honoured.",
   "unit": "KB",
   "main": 300,
-  "chunk": 100
+  "chunk": 100,
+  "headroomPercent": 10,
+  "defaults": {
+    "routeInitialKB": 350,
+    "routeInitialGzipKB": 200,
+    "sharedKB": 300,
+    "chunkKB": 512
+  },
+  "routes": {
+    "/":                        { "budgetKB": 350, "headroomPercent": 10 },
+    "/403":                     { "budgetKB": 350, "headroomPercent": 10 },
+    "/404":                     { "budgetKB": 350, "headroomPercent": 10 },
+    "/account-settings":        { "budgetKB": 350, "headroomPercent": 10 },
+    "/admin/analytics":         { "budgetKB": 350, "headroomPercent": 10 },
+    "/admin/reconciliation":    { "budgetKB": 350, "headroomPercent": 10 },
+    "/admin/webhooks":          { "budgetKB": 350, "headroomPercent": 10 },
+    "/analytics":               { "budgetKB": 350, "headroomPercent": 10 },
+    "/audit-logs":              { "budgetKB": 350, "headroomPercent": 10 },
+    "/billing/upgrade":         { "budgetKB": 350, "headroomPercent": 10 },
+    "/bulk-import":             { "budgetKB": 350, "headroomPercent": 10 },
+    "/dashboard":               { "budgetKB": 350, "headroomPercent": 10 },
+    "/dead-letter":             { "budgetKB": 350, "headroomPercent": 10 },
+    "/disputes":                { "budgetKB": 350, "headroomPercent": 10 },
+    "/fee-adjustments":         { "budgetKB": 350, "headroomPercent": 10 },
+    "/fee-history":             { "budgetKB": 350, "headroomPercent": 10 },
+    "/fees":                    { "budgetKB": 350, "headroomPercent": 10 },
+    "/login":                   { "budgetKB": 350, "headroomPercent": 10 },
+    "/mfa-setup":               { "budgetKB": 350, "headroomPercent": 10 },
+    "/pay-fees":                { "budgetKB": 350, "headroomPercent": 15 },
+    "/pay/[studentId]":         { "budgetKB": 350, "headroomPercent": 15 },
+    "/payment/[txHash]":        { "budgetKB": 350, "headroomPercent": 15 },
+    "/refunds":                 { "budgetKB": 350, "headroomPercent": 10 },
+    "/reports":                 { "budgetKB": 350, "headroomPercent": 10 },
+    "/retention":               { "budgetKB": 350, "headroomPercent": 10 },
+    "/schools/[slug]":          { "budgetKB": 350, "headroomPercent": 10 },
+    "/security-headers":        { "budgetKB": 350, "headroomPercent": 10 },
+    "/source-validation-rules": { "budgetKB": 350, "headroomPercent": 10 },
+    "/students":                { "budgetKB": 350, "headroomPercent": 10 },
+    "/webhooks":                { "budgetKB": 350, "headroomPercent": 10 }
+  }
 }

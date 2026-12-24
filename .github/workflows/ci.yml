@@ -189,7 +189,7 @@ jobs:
         run: cd frontend && npm ci
       - name: Build frontend (next build)
         run: cd frontend && npm run build
-      - name: Check bundle budgets
+      - name: Enforce per-route bundle budgets (config-gated)
         run: node scripts/bundle-budget.js
       - name: Upload bundle manifest
         if: always()
@@ -199,11 +199,14 @@ jobs:
           path: frontend/.next/build-manifest.json
           retention-days: 14
 
-  # ── #677: Bundle size budget enforcement ────────────────────────────────
-  # Validates the bundle budget config exists and is well-formed, then checks
-  # actual gzipped entrypoint sizes against the budgets defined in
-  # frontend/bundle-budget.json (main: 300 KB, per-route chunk: 100 KB).
-  # The HTML treemap is uploaded as an artifact for 30-day retention.
+  # ── #677 / #866: Bundle size budget enforcement ──────────────────────────
+  # Validates the reviewed budget config (frontend/bundle-budget.json) is
+  # well-formed, then enforces BOTH the aggregate gzipped entrypoint budgets
+  # (main: 300 KB, per-route chunk: 100 KB) and the per-route initial-JS
+  # budgets defined in the config's routes map (each with an explicit
+  # headroomPercent). Oversized routes list their top contributing chunk
+  # modules in the job summary via GitHub annotations. The HTML treemap is
+  # uploaded as an artifact for 30-day retention.
   bundle-budget:
     name: Frontend bundle size budget
     runs-on: ubuntu-latest
@@ -224,7 +227,9 @@ jobs:
         run: cd frontend && npm ci
       - name: Build frontend with bundle analysis
         run: cd frontend && ANALYZE=true npm run build
-      - name: Enforce bundle size budgets
+      - name: Enforce per-route bundle budgets
+        run: node scripts/bundle-budget.js
+      - name: Enforce aggregate gzipped entrypoint budgets
         run: node scripts/check-bundle-budget.js
       - name: Upload bundle report artifact
         if: always()

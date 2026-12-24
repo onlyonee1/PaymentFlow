@@ -1,11 +1,13 @@
 'use strict';
 
 /**
- * Issue #25 — Bundle budget enforcement tests.
+ * Issue #25 / #866 — Bundle budget enforcement tests.
  *
  * Validates that the bundle-budget.js script and next.config.js are wired up
- * correctly. These are static/structural tests — they do not run a full Next.js
- * build (which would require a live Node server + install). Instead they:
+ * correctly, and that per-route budgets live in reviewed configuration
+ * (frontend/bundle-budget.json) with explicit headroom percentages. These are
+ * static/structural tests — they do not run a full Next.js build (which would
+ * require a live Node server + install). Instead they:
  *
  *   1. Assert the budget script exists and exports deterministic logic via its
  *      analysed output when fed a synthetic build manifest fixture.
@@ -14,6 +16,10 @@
  *   3. Assert the CI workflow includes a bundle-budget step after build-frontend.
  *   4. Assert per-route budget constants are within sensible bounds so an
  *      accidental config change is caught at test time.
+ *   5. Assert the reviewed config defines per-route budgets with explicit
+ *      headroom percentages, that the payments routes have entries, that the
+ *      enforcer reads the config (not env overrides), and that oversized
+ *      routes list their top contributing modules for the CI summary.
  */
 
 const fs   = require('fs');
@@ -197,5 +203,127 @@ describe('bundle budget analysis logic (synthetic fixture)', () => {
     // chunkSizeKB reads the physical .js file — not an inline size field
     expect(src).toMatch(/statSync/);
     expect(src).toMatch(/\.size/);
+  });
+});
+
+// ── 6. Per-route budgets from reviewed config (Issue #866) ──────────────────
+
+describe('bundle-budget config — per-route budgets with headroom', () => {
+  const CONFIG_FILE = path.join(REPO_ROOT, 'frontend', 'bundle-budget.json');
+  let config;
+
+  beforeAll(() => {
+    config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  });
+
+  test('config defines a non-empty per-route routes map', () => {
+    expect(config.routes).toBeDefined();
+    expect(typeof config.routes).toBe('object');
+    expect(Object.keys(config.routes).length).toBeGreaterThan(10);
+  });
+
+  test('every route entry carries an explicit budget and headroom percentage', () => {
+    for (const [route, entry] of Object.entries(config.routes)) {
+      expect(typeof entry.budgetKB).toBe('number');
+      expect(entry.budgetKB).toBeGreaterThan(0);
+      expect(typeof entry.headroomPercent).toBe('number');
+      expect(entry.headroomPercent).toBeGreaterThanOrEqual(0);
+      expect(entry.headroomPercent).toBeLessThanOrEqual(100);
+      expect(route.startsWith('/')).toBe(true);
+    }
+  });
+
+  test('payments routes have explicit per-route budget entries', () => {
+    for (const route of ['/pay-fees', '/pay/[studentId]', '/payment/[txHash]']) {
+      expect(config.routes[route]).toBeDefined();
+      expect(config.routes[route].budgetKB).toBeGreaterThan(0);
+    }
+  });
+
+  test('config declares default budgets and a global headroom percentage', () => {
+    for (const field of ['routeInitialKB', 'routeInitialGzipKB', 'sharedKB', 'chunkKB']) {
+      expect(typeof config.defaults[field]).toBe('number');
+      expect(config.defaults[field]).toBeGreaterThan(0);
+    }
+    expect(typeof config.headroomPercent).toBe('number');
+    expect(config.headroomPercent).toBeGreaterThanOrEqual(0);
+  });
+
+  test('aggregate gzipped entrypoint budgets remain configured', () => {
+    expect(config.unit).toBe('KB');
+    expect(config.main).toBeGreaterThan(0);
+    expect(config.chunk).toBeGreaterThan(0);
+  });
+});
+
+describe('bundle-budget script — config-driven per-route gating (#866)', () => {
+  test('script reads the reviewed config file frontend/bundle-budget.json', () => {
+    const src = fs.readFileSync(BUDGET_SCRIPT, 'utf8');
+    expect(src).toMatch(/bundle-budget\.json/);
+    expect(src).toMatch(/loadBudgetConfig/);
+    expect(src).toMatch(/routes\[route\]|budgetConfig\.routes/);
+  });
+
+  test('script resolves per-route budgets with headroom-aware thresholds', () => {
+    const src = fs.readFileSync(BUDGET_SCRIPT, 'utf8');
+    expect(src).toMatch(/routeBudget/);
+    expect(src).toMatch(/headroomPercent/);
+    expect(src).toMatch(/1 - headroomPercent \/ 100/);
+  });
+
+  test('script lists top contributing modules for oversized routes in the CI summary', () => {
+    const src = fs.readFileSync(BUDGET_SCRIPT, 'utf8');
+    expect(src).toMatch(/Top contributing modules/);
+    expect(src).toMatch(/TOP_MODULES_TO_LIST/);
+    // GitHub annotations surface the violation and its contributors in the job summary.
+    expect(src).toMatch(/::error/);
+    expect(src).toMatch(/::warning/);
+  });
+
+  test('budget values are adjustable only via reviewed config (no env overrides)', () => {
+    const src = fs.readFileSync(BUDGET_SCRIPT, 'utf8');
+    expect(src).not.toMatch(/BUNDLE_MAX_/);
+    expect(src).toMatch(/reviewed config/i);
+  });
+});
+
+describe('CI workflow — per-route bundle budget gating (#866)', () => {
+  let workflow;
+  beforeAll(() => {
+    workflow = yaml.load(fs.readFileSync(CI_WORKFLOW, 'utf8'));
+  });
+
+  test('bundle-budget job enforces per-route budgets before the aggregate check', () => {
+    const steps = workflow.jobs['bundle-budget'].steps || [];
+    const runSteps = steps.filter(s => s.run).map(s => s.run);
+    const perRouteIdx = runSteps.findIndex(r => r.includes('scripts/bundle-budget.js'));
+    const aggregateIdx = runSteps.findIndex(r => r.includes('scripts/check-bundle-budget.js'));
+    expect(perRouteIdx).toBeGreaterThan(-1);
+    expect(aggregateIdx).toBeGreaterThan(-1);
+    expect(perRouteIdx).toBeLessThan(aggregateIdx);
+  });
+
+  test('build-frontend job gates on the per-route budget script', () => {
+    const steps = workflow.jobs['build-frontend'].steps || [];
+    const budgetStep = steps.find(s => s.run && s.run.includes('scripts/bundle-budget.js'));
+    expect(budgetStep).toBeDefined();
+  });
+
+  test('ci-gate job requires the bundle-budget job', () => {
+    const needs = workflow.jobs['ci-gate'].needs || [];
+    expect(needs).toContain('bundle-budget');
+  });
+});
+
+// ── 7. Config validator wiring ──────────────────────────────────────────────
+
+describe('check-bundle-budget config validator (#866)', () => {
+  const CHECK_SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-bundle-budget.js');
+
+  test('validator rejects configs without a per-route routes map', () => {
+    const src = fs.readFileSync(CHECK_SCRIPT, 'utf8');
+    expect(src).toMatch(/routes/);
+    expect(src).toMatch(/headroomPercent/);
+    expect(src).toMatch(/payments route/);
   });
 });

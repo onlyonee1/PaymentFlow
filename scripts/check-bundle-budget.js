@@ -52,6 +52,65 @@ for (const field of requiredFields) {
   }
 }
 
+// ── Per-route budget config (Issue #866) ─────────────────────────────────────
+// Every route budget and its explicit headroom percentage is reviewed config.
+// The per-route gate itself runs in scripts/bundle-budget.js against the build
+// manifest; this validator keeps the shared config file well-formed so a
+// malformed edit cannot silently disable gating.
+
+if (!budget.defaults || typeof budget.defaults !== 'object' || Array.isArray(budget.defaults)) {
+  console.error('[bundle-budget] ERROR: bundle-budget.json is missing the "defaults" object.');
+  process.exit(1);
+}
+
+for (const field of ['routeInitialKB', 'routeInitialGzipKB', 'sharedKB', 'chunkKB']) {
+  const value = budget.defaults[field];
+  if (typeof value !== 'number' || value <= 0) {
+    console.error(`[bundle-budget] ERROR: bundle-budget.json defaults.${field} must be a positive number.`);
+    process.exit(1);
+  }
+}
+
+if (!budget.routes || typeof budget.routes !== 'object' || Array.isArray(budget.routes)) {
+  console.error('[bundle-budget] ERROR: bundle-budget.json is missing the per-route "routes" map.');
+  process.exit(1);
+}
+
+const routeEntries = Object.entries(budget.routes);
+if (routeEntries.length === 0) {
+  console.error('[bundle-budget] ERROR: bundle-budget.json "routes" must define at least one per-route budget.');
+  process.exit(1);
+}
+
+for (const [route, entry] of routeEntries) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    console.error(`[bundle-budget] ERROR: routes["${route}"] must be an object.`);
+    process.exit(1);
+  }
+  if (typeof entry.budgetKB !== 'number' || entry.budgetKB <= 0) {
+    console.error(`[bundle-budget] ERROR: routes["${route}"].budgetKB must be a positive number.`);
+    process.exit(1);
+  }
+  const headroom = entry.headroomPercent ?? budget.headroomPercent;
+  if (typeof headroom !== 'number' || headroom < 0 || headroom > 100) {
+    console.error(`[bundle-budget] ERROR: routes["${route}"] has an invalid headroomPercent (0-100).`);
+    process.exit(1);
+  }
+}
+
+if (typeof budget.headroomPercent !== 'number' || budget.headroomPercent < 0 || budget.headroomPercent > 100) {
+  console.error('[bundle-budget] ERROR: bundle-budget.json "headroomPercent" must be a number between 0 and 100.');
+  process.exit(1);
+}
+
+const PAYMENT_ROUTES = ['/pay-fees', '/pay/[studentId]', '/payment/[txHash]'];
+for (const route of PAYMENT_ROUTES) {
+  if (!budget.routes[route]) {
+    console.error(`[bundle-budget] ERROR: payments route ${route} must have an explicit per-route budget entry.`);
+    process.exit(1);
+  }
+}
+
 if (budget.unit !== 'KB') {
   console.error(`[bundle-budget] ERROR: bundle-budget.json unit must be "KB", got "${budget.unit}"`);
   process.exit(1);
@@ -67,7 +126,10 @@ if (typeof budget.chunk !== 'number' || budget.chunk <= 0) {
   process.exit(1);
 }
 
-console.log(`[bundle-budget] Budget config valid: main=${budget.main} KB, chunk=${budget.chunk} KB (gzipped)`);
+console.log(
+  `[bundle-budget] Budget config valid: ${routeEntries.length} per-route budgets ` +
+  `(headroom ${budget.headroomPercent}%), main=${budget.main} KB, chunk=${budget.chunk} KB (gzipped)`
+);
 
 // ── 2. Check build output if available ───────────────────────────────────
 
