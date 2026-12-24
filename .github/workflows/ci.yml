@@ -721,6 +721,38 @@ jobs:
       - name: Run contract simulations
         run: node scripts/contract-simulation.js
 
+  # ── #925: Secret rotation schedule advisory check ───────────────────────
+  # Advisory check on PRs — the enforcement is handled by the dedicated daily
+  # secret-rotation-schedule.yml workflow. Here we surface warnings so PRs
+  # can see upcoming rotation deadlines. continue-on-error: true means this
+  # job never blocks a PR merge.
+  secret-rotation-ci-check:
+    name: Check secret rotation schedule (advisory)
+    runs-on: ubuntu-latest
+    # This job is advisory in PR context — the schedule-based workflow handles
+    # enforcement. Here we just emit warnings so PRs surface upcoming rotations.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+      - uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-
+      - run: npm ci
+      - name: Check rotation schedule (advisory — does not block PRs)
+        env:
+          LAST_JWT_ROTATION: ${{ secrets.LAST_JWT_ROTATION }}
+          LAST_WEBHOOK_ENC_ROTATION: ${{ secrets.LAST_WEBHOOK_ENC_ROTATION }}
+          LAST_SIGNER_ROTATION: ${{ secrets.LAST_SIGNER_ROTATION }}
+          LAST_MONGO_ROTATION: ${{ secrets.LAST_MONGO_ROTATION }}
+          WARN_DAYS: '14'
+        run: node scripts/check-secret-rotation-schedule.js || true
+
   # ── #1389: Required gate ─────────────────────────────────────────────────
   # A single job that every branch-protection rule needs to require. Add this
   # job name ("CI gate") as the sole required status check in GitHub's branch
