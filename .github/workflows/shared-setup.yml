@@ -44,7 +44,7 @@ jobs:
     name: "Node.js setup (${{ inputs.cache-scope }})"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       # Pin Node.js version to the value declared in .nvmrc — single source of
       # truth for Node versions across the monorepo. No hard-coded version
