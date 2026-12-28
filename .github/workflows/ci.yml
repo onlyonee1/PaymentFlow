@@ -448,7 +448,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Build backend image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: ./backend
           tags: stellaredupay/backend:ci
@@ -489,7 +489,7 @@ jobs:
           exit 1
 
       - name: Build frontend image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: ./frontend
           tags: stellaredupay/frontend:ci
